@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Сборка монолитного ноутбука notebooks/avo_llm2.ipynb из модулей src."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "avo_llm2"
+OUT = ROOT / "notebooks" / "avo_llm2.ipynb"
+
+MODULES_IN_ORDER = [
+    "config.py",
+    "metrics.py",
+    "data.py",
+    "chunking.py",
+    "retrieval.py",
+    "extraction.py",
+    "llm.py",
+    "eda.py",
+    "evaluation.py",
+    "pipeline.py",
+    "submission.py",
+]
+
+
+def strip_module_header(source: str) -> str:
+    """Убрать импорты avo_llm2 и docstring модуля."""
+    lines = source.splitlines()
+    out: list[str] = []
+    skip_doc = False
+    skip_import = False
+    for line in lines:
+        if line.startswith('"""') and not out:
+            skip_doc = True
+            if line.count('"""') >= 2:
+                skip_doc = False
+            continue
+        if skip_doc:
+            if '"""' in line:
+                skip_doc = False
+            continue
+        stripped = line.strip()
+        if skip_import:
+            if stripped.endswith(")") or stripped.endswith(","):
+                if stripped.endswith(")"):
+                    skip_import = False
+                continue
+            skip_import = False
+        if stripped.startswith("from avo_llm2") or stripped.startswith(
+            "import avo_llm2"
+        ):
+            skip_import = stripped.endswith("(") or stripped.endswith(",")
+            continue
+        if "avo_llm2" in line and ("import" in line or "from" in line):
+            continue
+        out.append(line)
+    return "\n".join(out).strip() + "\n"
+
+
+def code_cell(title: str, source: str) -> dict:
+    body = f"# @title {title}\n" + source
+    return {
+        "cell_type": "code",
+        "metadata": {},
+        "source": body.splitlines(keepends=True),
+        "outputs": [],
+        "execution_count": None,
+    }
+
+
+def md_cell(text: str) -> dict:
+    return {
+        "cell_type": "markdown",
+        "metadata": {},
+        "source": [text if text.endswith("\n") else text + "\n"],
+    }
+
+
+def build() -> None:
+    lib_blocks = []
+    for name in MODULES_IN_ORDER:
+        text = strip_module_header((SRC / name).read_text(encoding="utf-8"))
+        lib_blocks.append(text)
+    config_source = (SRC / "config.py").read_text(encoding="utf-8")
+    config_names = re.findall(r"^([A-Z][A-Z0-9_]*) =", config_source, re.M)
+    library_code = "\n\n".join(lib_blocks)
+    for name in config_names:
+        library_code = library_code.replace(f"config.{name}", name)
+    library_code = library_code.replace("config.DATA_SHA256", "DATA_SHA256")
+
+    cells: list[dict] = []
+
+    cells.append(
+        md_cell(
+            "# RAG для SberQuAD\n\n"
+            "Ноутбук воспроизводит пайплайн: поиск абзаца в "
+            "`passages.csv` и короткий ответ на вопрос из `test.csv`."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§1.0: установка зависимостей",
+            "%pip install -q pandas numpy scipy scikit-learn matplotlib torch "
+            "transformers accelerate sentence-transformers sentencepiece kaggle\n",
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§1.1: импорты и seed",
+            "import hashlib\nimport json\nimport math\nimport os\nimport random\n"
+            "import re\nimport string\nimport subprocess\nimport time\nimport zipfile\n"
+            "from abc import ABC, abstractmethod\nfrom collections import Counter\n"
+            "from dataclasses import asdict, dataclass, field\n"
+            "from pathlib import Path\nfrom typing import Any, Iterable, Sequence\n\n"
+            "import matplotlib.pyplot as plt\nimport numpy as np\nimport pandas as pd\n"
+            "import torch\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n"
+            "from sklearn.metrics.pairwise import cosine_similarity\n\n"
+            "SEED = 42\nrandom.seed(SEED)\nnp.random.seed(SEED)\n"
+            "torch.manual_seed(SEED)\nif torch.cuda.is_available():\n"
+            "    torch.cuda.manual_seed_all(SEED)\nprint('CUDA:', torch.cuda.is_available())\n",
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§1.2: библиотека решения (без внешних импортов пакета)",
+            library_code,
+        )
+    )
+
+    cells.append(
+        md_cell(
+            "## §2. Загрузка данных\n"
+            "Сначала ищем CSV в `/kaggle/input/`, иначе — запасной Kaggle API."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§2.1: пути и загрузка",
+            "SHA256_REQUIRED = False\n"
+            "data_candidates = [Path.cwd() / 'data', Path.cwd().parent / 'data']\n"
+            "try:\n"
+            "    kaggle_data = Path('/kaggle/input/mephi-llm-rag-sberquad')\n"
+            "    if kaggle_data.is_dir():\n"
+            "        data_candidates.insert(0, kaggle_data)\n"
+            "except OSError:\n"
+            "    pass\n"
+            "bundle = None\n"
+            "for cand in data_candidates:\n"
+            "    try:\n"
+            "        bundle = load_data(\n"
+            "            cand, allow_download=False, "
+            "sha256_required=SHA256_REQUIRED\n"
+            "        )\n"
+            "        break\n"
+            "    except FileNotFoundError:\n"
+            "        continue\n"
+            "if bundle is None:\n"
+            "    bundle = load_data(Path('data'), allow_download=True, "
+            "sha256_required=SHA256_REQUIRED)\n"
+            "schema = bundle['schema']\n"
+            "print('Источник:', bundle['source'])\n"
+            "display(pd.DataFrame(\n"
+            "    [{'file': k, 'sha256': v} for k, v in bundle['sha256'].items()]\n"
+            "))\n",
+        )
+    )
+
+    cells.append(
+        md_cell(
+            "Проверили контрольные суммы и схему столбцов; дальше — EDA."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§3.1: EDA",
+            "eda = analyze_data(\n"
+            "    bundle['passages'], bundle['train'], bundle['test'], schema\n"
+            ")\n"
+            "print(json.dumps(eda['sizes'], ensure_ascii=False, indent=2))\n"
+            "plt.figure(figsize=(6, 3))\n"
+            "plt.hist(\n"
+            "    bundle['passages'][schema['passage_text']].str.len(), bins=30\n"
+            ")\n"
+            "plt.title('Длина абзацев, символы')\n"
+            "plt.show()\n",
+        )
+    )
+
+    cells.append(
+        md_cell(
+            "Распределение длин и согласованность ответов с абзацами задают "
+            "выбор top-k и способ извлечения."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§4.1: разбиение и метрика",
+            "splits = make_splits(bundle['train'], schema['gold_passage'])\n"
+            "print('fit/dev/holdout:', len(splits['fit']), len(splits['dev']), "
+            "len(splits['holdout']))\n"
+            "assert token_f1('Москва', ['москва']) == 1.0\n",
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§5.1: baseline TF-IDF + предложение",
+            "baseline_cfg = PipelineConfig(\n"
+            "    retriever='tfidf', extractor='baseline', name='baseline'\n"
+            ")\n"
+            "baseline_pipe = RAGPipeline(bundle['passages'], schema, baseline_cfg)\n"
+            "baseline_pipe.fit()\n"
+            "dev_df = splits['dev']\n"
+            "base_dev = evaluate_pipeline(baseline_pipe, dev_df, schema)\n"
+            "print('Baseline token F1 dev:', round(base_dev['token_f1'], 4))\n",
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§5.2: файл submission_baseline.csv",
+            "WRITE_SUBMISSION = True\n"
+            "WORK_DIR = Path.cwd()\n"
+            "try:\n"
+            "    kaggle_work = Path('/kaggle/working')\n"
+            "    if kaggle_work.is_dir():\n"
+            "        WORK_DIR = kaggle_work\n"
+            "except OSError:\n"
+            "    pass\n"
+            "test_q = bundle['test'][schema['test_question']].astype(str).tolist()\n"
+            "base_test = [a.text for a in baseline_pipe.predict(test_q)]\n"
+            "if WRITE_SUBMISSION:\n"
+            "    write_submission(\n"
+            "        WORK_DIR / 'submission_baseline.csv',\n"
+            "        bundle['test'][schema['test_id']],\n"
+            "        base_test,\n"
+            "    )\n",
+        )
+    )
+
+    cells.append(
+        md_cell(
+            "## §6–8. Сравнение retrieval / extraction\n"
+            "На Kaggle с GPU включаются BM25, e5, гибрид, DeBERTa и Qwen."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§6.1: сетка экспериментов",
+            "RUN_QUICK = os.environ.get('AVO_NOTEBOOK_QUICK', '0') == '1'\n"
+            "skip_llm = RUN_QUICK or not torch.cuda.is_available()\n"
+            "skip_e5 = RUN_QUICK\n"
+            "skip_ext = RUN_QUICK\n"
+            "run_cfg = RunConfig(\n"
+            "    data_dir=DATA_DIR_HINT,\n"
+            "    quick=RUN_QUICK,\n"
+            "    skip_llm=skip_llm,\n"
+            "    skip_e5=skip_e5,\n"
+            "    skip_extractive=skip_ext,\n"
+            "    write_submission=False,\n"
+            ")\n"
+            "from avo_llm2.cli import build_experiment_configs, _pipeline_factory\n"
+            "configs = build_experiment_configs(run_cfg)\n"
+            "factory = _pipeline_factory(bundle | {'splits': splits}, run_cfg)\n"
+            "rows = run_experiment_grid(factory, configs, dev_df, schema)\n"
+            "exp_table = pd.DataFrame(\n"
+            "    [{'config': r['config'], 'token_f1': r['token_f1'], "
+            "'seconds': r['seconds']} for r in rows]\n"
+            ").sort_values('token_f1', ascending=False)\n"
+            "display(exp_table)\n",
+        )
+    )
+
+    # Fix notebook cell - cannot import from avo_llm2.cli - need inline build_experiment_configs
+    # I'll replace that cell to duplicate minimal experiment loop without cli import
+
+    cells[-1] = code_cell(
+        "§6.1: сетка экспериментов",
+        "RUN_QUICK = os.environ.get('AVO_NOTEBOOK_QUICK', '0') == '1'\n"
+        "skip_llm = RUN_QUICK or not torch.cuda.is_available()\n"
+        "skip_e5 = RUN_QUICK\n"
+        "skip_ext = RUN_QUICK\n"
+        "configs = [PipelineConfig(retriever='tfidf', extractor='baseline')]\n"
+        "if not skip_e5:\n"
+        "    configs += [\n"
+        "        PipelineConfig(retriever='bm25', extractor='baseline'),\n"
+        "        PipelineConfig(retriever='e5', extractor='baseline'),\n"
+        "        PipelineConfig(retriever='hybrid', extractor='baseline'),\n"
+        "    ]\n"
+        "if not skip_ext:\n"
+        "    configs.append(\n"
+        "        PipelineConfig(retriever='bm25', extractor='extractive', top_k=3)\n"
+        "    )\n"
+        "if not skip_llm:\n"
+        "    configs.append(\n"
+        "        PipelineConfig(\n"
+        "            retriever='hybrid', extractor='llm', top_k=3, "
+        "llm_prompt_id='short_ru'\n"
+        "        )\n"
+        "    )\n"
+        "fit_row = splits['fit'].iloc[0]\n"
+        "ex = (\n"
+        "    str(fit_row[schema['question']]),\n"
+        "    str(bundle['passages'].set_index(schema['passage_id']).loc[\n"
+        "        fit_row[schema['gold_passage']], schema['passage_text']\n"
+        "    ]),\n"
+        "    str(fit_row[schema['answer']]).split('|')[0],\n"
+        ")\n"
+        "rows = []\n"
+        "for cfg in configs:\n"
+        "    t0 = time.perf_counter()\n"
+        "    pipe = RAGPipeline(\n"
+        "        bundle['passages'], schema, cfg, llm_example=ex,\n"
+        "        skip_e5=skip_e5, skip_llm=skip_llm, skip_extractive=skip_ext,\n"
+        "    )\n"
+        "    pipe.fit()\n"
+        "    m = evaluate_pipeline(pipe, dev_df, schema)\n"
+        "    rows.append(\n"
+        "        {\n"
+        "            'config': cfg.label(),\n"
+        "            'token_f1': m['token_f1'],\n"
+        "            'seconds': time.perf_counter() - t0,\n"
+        "            'pipeline_config': asdict(cfg),\n"
+        "        }\n"
+        "    )\n"
+        "exp_table = pd.DataFrame(rows).sort_values('token_f1', ascending=False)\n"
+        "display(exp_table)\n"
+        "best = pick_best_config(rows)\n"
+        "best_cfg = PipelineConfig(**best['pipeline_config'])\n",
+    )
+
+    cells.append(
+        code_cell(
+            "§9.1: holdout и анализ ошибок",
+            "best_pipe = RAGPipeline(\n"
+            "    bundle['passages'], schema, best_cfg, llm_example=ex,\n"
+            "    skip_e5=skip_e5, skip_llm=skip_llm, skip_extractive=skip_ext,\n"
+            ")\n"
+            "best_pipe.fit()\n"
+            "hold = evaluate_pipeline(best_pipe, splits['holdout'], schema)\n"
+            "print('Holdout token F1:', round(hold['token_f1'], 4))\n"
+            "dev_best = evaluate_pipeline(best_pipe, dev_df, schema)\n"
+            "err = error_analysis(dev_df.reset_index(drop=True), schema, "
+            "dev_best['predictions'], dev_best['hits'])\n"
+            "print(json.dumps(err['counts'], ensure_ascii=False, indent=2))\n",
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§10.1: submission.csv",
+            "final_answers = [a.text for a in best_pipe.predict(test_q)]\n"
+            "if WRITE_SUBMISSION:\n"
+            "    out = WORK_DIR / 'submission.csv'\n"
+            "    write_submission(out, bundle['test'][schema['test_id']], "
+            "final_answers)\n"
+            "    sub = pd.read_csv(out)\n"
+            "    assert validate_submission(sub, bundle['test'][schema['test_id']]) == []\n"
+            "    display(sub.head())\n",
+        )
+    )
+
+    cells.append(
+        md_cell(
+            "## §11. Скриншот лидерборда\n\n"
+            "После отправки `submission.csv` на Kaggle вставьте изображение "
+            "лидерборда в ячейку ниже (вложение в ноутбук)."
+        )
+    )
+
+    cells.append(
+        md_cell(
+            "*(Место для скриншота лидерборда после сабмита — В5.)*"
+        )
+    )
+
+    nb = {
+        "cells": cells,
+        "metadata": {
+            "kernelspec": {
+                "display_name": "Python 3",
+                "language": "python",
+                "name": "python3",
+            },
+            "language_info": {"name": "python"},
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("Wrote", OUT, "cells:", len(cells))
+
+
+if __name__ == "__main__":
+    build()

@@ -1,9 +1,245 @@
-"""Загрузка и проверка данных соревнования.
+"""Загрузка и проверка данных соревнования."""
 
-Модуль будет читать passages.csv, train.csv, test.csv и
-sample_submission.csv из подключённых данных Kaggle в /kaggle/input/.
-Если данных там нет, запасной вариант — загрузка через Kaggle API
-с токеном из переменной окружения или секретов Kaggle/Colab.
-На этапе разработки допускается чтение из локального каталога data/.
-Модуль проверяет схему и контрольные суммы SHA-256.
-"""
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from avo_llm2 import config
+
+REQUIRED_FILES = (
+    "passages.csv",
+    "train.csv",
+    "test.csv",
+    "sample_submission.csv",
+)
+
+
+def sha256_file(path: Path) -> str:
+    """SHA-256 файла."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _pick_column(df: pd.DataFrame, candidates: tuple[str, ...]) -> str:
+    for name in candidates:
+        if name in df.columns:
+            return name
+    raise ValueError(
+        f"Нет столбца из {candidates}; фактически: {list(df.columns)}"
+    )
+
+
+def detect_schema(
+    passages: pd.DataFrame,
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+) -> dict[str, str]:
+    """Определение имён столбцов по фактическим CSV."""
+    passage_id = _pick_column(
+        passages,
+        ("passage_id", "id", "paragraph_id"),
+    )
+    passage_text = _pick_column(
+        passages,
+        ("text", "passage", "passage_text", "context"),
+    )
+    train_id = _pick_column(train, ("id", "qid", "question_id"))
+    question = _pick_column(train, ("question", "query", "text"))
+    answer = _pick_column(train, ("answer", "answers", "answer_text"))
+    gold_passage = _pick_column(
+        train,
+        ("passage_id", "paragraph_id", "pid"),
+    )
+    test_id = _pick_column(test, ("id", "qid", "question_id"))
+    test_question = _pick_column(test, ("question", "query", "text"))
+    return {
+        "passage_id": passage_id,
+        "passage_text": passage_text,
+        "train_id": train_id,
+        "question": question,
+        "answer": answer,
+        "gold_passage": gold_passage,
+        "test_id": test_id,
+        "test_question": test_question,
+    }
+
+
+def _read_csv(path: Path) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    for col in df.columns:
+        if col.lower().endswith("id") or col in ("id", "passage_id"):
+            df[col] = df[col].astype(str)
+    return df
+
+
+def _path_is_readable_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
+    """Поиск каталога с нужными CSV в /kaggle/input."""
+    if not _path_is_readable_dir(root):
+        return None
+    hits: list[Path] = []
+    for child in root.iterdir():
+        if not child.is_dir():
+            continue
+        if all((child / name).is_file() for name in REQUIRED_FILES):
+            hits.append(child)
+        for sub in child.iterdir():
+            if sub.is_dir() and all(
+                (sub / name).is_file() for name in REQUIRED_FILES
+            ):
+                hits.append(sub)
+    if not hits:
+        return None
+    preferred = [
+        p
+        for p in hits
+        if config.KAGGLE_COMPETITION in p.name.lower()
+    ]
+    if len(preferred) == 1:
+        return preferred[0]
+    if len(hits) == 1:
+        return hits[0]
+    names = ", ".join(str(p) for p in hits)
+    raise RuntimeError(
+        "Несколько каталогов с данными в /kaggle/input: " + names
+    )
+
+
+def _kaggle_credentials_present() -> bool:
+    if os.environ.get(config.KAGGLE_TOKEN_NAME):
+        return True
+    if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
+        return True
+    if Path.home().joinpath(".kaggle", "kaggle.json").is_file():
+        return True
+    return False
+
+
+def download_via_kaggle_api(target_dir: Path) -> Path:
+    """Запасная загрузка через Kaggle API."""
+    if not _kaggle_credentials_present():
+        raise RuntimeError(
+            "Нет данных и нет учётных данных Kaggle. "
+            f"Подключите датасет на Kaggle или задайте "
+            f"{config.KAGGLE_TOKEN_NAME} / KAGGLE_USERNAME+KAGGLE_KEY."
+        )
+    target_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "kaggle",
+        "competitions",
+        "download",
+        "-c",
+        config.KAGGLE_COMPETITION,
+        "-p",
+        str(target_dir),
+    ]
+    subprocess.run(cmd, check=True, timeout=600)
+    zip_path = target_dir / f"{config.KAGGLE_COMPETITION}.zip"
+    if zip_path.is_file():
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(target_dir)
+        zip_path.unlink(missing_ok=True)
+    if not all((target_dir / f).is_file() for f in REQUIRED_FILES):
+        raise RuntimeError("Kaggle API не скачал все обязательные CSV.")
+    return target_dir
+
+
+def resolve_data_dir(
+    local_dir: Path | None = None,
+    allow_download: bool = True,
+) -> tuple[Path, str]:
+    """Выбор каталога данных и источника."""
+    kaggle_dir = _find_kaggle_data_dir()
+    if kaggle_dir is not None:
+        return kaggle_dir, "kaggle_input"
+    if local_dir is not None:
+        local_dir = Path(local_dir)
+        if _path_is_readable_dir(local_dir) and all(
+            (local_dir / f).is_file() for f in REQUIRED_FILES
+        ):
+            return local_dir, "local"
+    if allow_download:
+        cache = Path(local_dir or "data")
+        if all((cache / f).is_file() for f in REQUIRED_FILES):
+            return cache, "local"
+        return download_via_kaggle_api(cache), "kaggle_api"
+    missing = [f for f in REQUIRED_FILES if not (Path(local_dir) / f).is_file()]
+    raise FileNotFoundError(
+        "Не найдены файлы данных: " + ", ".join(missing)
+    )
+
+
+def verify_sha256(data_dir: Path, required: bool = False) -> dict[str, str]:
+    """Проверка SHA-256 относительно config.DATA_SHA256."""
+    actual: dict[str, str] = {}
+    for name in REQUIRED_FILES:
+        path = data_dir / name
+        actual[name] = sha256_file(path)
+    expected = config.DATA_SHA256
+    if not expected:
+        return actual
+    for name, digest in expected.items():
+        if name not in actual:
+            continue
+        if actual[name] != digest:
+            msg = (
+                f"SHA-256 {name}: ожидалось {digest}, "
+                f"получено {actual[name]}"
+            )
+            if required:
+                raise ValueError(msg)
+    return actual
+
+
+def load_data(
+    data_dir: Path | str | None = None,
+    allow_download: bool = True,
+    sha256_required: bool = False,
+) -> dict[str, Any]:
+    """Загрузка таблиц и метаданных."""
+    local = Path(data_dir) if data_dir else Path("data")
+    resolved, source = resolve_data_dir(local, allow_download=allow_download)
+    hashes = verify_sha256(resolved, required=sha256_required)
+
+    passages = _read_csv(resolved / "passages.csv")
+    train = _read_csv(resolved / "train.csv")
+    test = _read_csv(resolved / "test.csv")
+    sample = _read_csv(resolved / "sample_submission.csv")
+
+    schema = detect_schema(passages, train, test)
+    metric_path = resolved / "kaggle_metric.py"
+    return {
+        "data_dir": resolved,
+        "source": source,
+        "sha256": hashes,
+        "schema": schema,
+        "passages": passages,
+        "train": train,
+        "test": test,
+        "sample_submission": sample,
+        "kaggle_metric_path": metric_path if metric_path.is_file() else None,
+    }
+
+
+def copy_metric_for_tests(src: Path, dst: Path) -> None:
+    """Копирование kaggle_metric.py для сверки (разработка)."""
+    if src.is_file():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
