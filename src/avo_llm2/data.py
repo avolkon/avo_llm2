@@ -248,7 +248,7 @@ def load_data(
     local = Path(data_dir) if data_dir else Path("data")
     resolved, source = resolve_data_dir(local, allow_download=allow_download)
     if source == "kaggle_input":
-        print(f"[avo_llm2] Каталог данных Kaggle: {resolved}")
+        print(f"Каталог данных Kaggle: {resolved}")
     hashes = verify_sha256(resolved, required=sha256_required)
 
     passages = _read_csv(resolved / "passages.csv")
