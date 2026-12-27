@@ -1,0 +1,4 @@
+NOT SAVED: submission lesson is locked.
+Sidebar item: "Форма загрузки задания" (спринт 266, marked доступен с 1 декабря), status_disabled (lock icon).
+URL: https://practicum.yandex.ru/learn/higher-data-analytics/courses/e910f6f3-5ab7-4c07-9dc2-3d4adb734566/sprints/1197913/topics/1656aefb-ad06-44f2-8967-524a903a5e70/lessons/a96775db-d598-4937-9d2b-da7a83c2785e/
+Opening it shows "Кажется, у вас нет доступа к этой странице" (API 403 permission_denied).

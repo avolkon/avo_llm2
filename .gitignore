@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Секреты Kaggle
+kaggle.json
+access_token
+.kaggle/
+
+# Данные соревнования и файлы ответа
+data/*
+!data/README.md
+submission*.csv
+*.zip
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Кэши моделей и результаты разработки
+.cache/
+artifacts/
+*.pt
+*.pth
+*.safetensors
+*.npy
+*.npz
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
