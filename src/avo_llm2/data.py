@@ -94,50 +94,63 @@ def _dir_has_required_csv(directory: Path) -> bool:
     return all((directory / name).is_file() for name in REQUIRED_FILES)
 
 
-def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
-    """Поиск каталога с нужными CSV в /kaggle/input."""
+def _canonical_dir_key(path: Path) -> str:
+    """Ключ каталога для дедупликации (realpath)."""
+    try:
+        return str(path.resolve())
+    except OSError:
+        return str(path.absolute())
+
+
+def iter_kaggle_data_dir_candidates(
+    root: Path = config.KAGGLE_INPUT_DIR,
+) -> list[Path]:
+    """Упорядоченный список каталогов с CSV (допускаются дубли по realpath)."""
+    ordered: list[Path] = []
+    if not _path_is_readable_dir(root):
+        return ordered
+
     explicit = [
         root / config.KAGGLE_COMPETITION,
         root / "competitions" / config.KAGGLE_COMPETITION,
     ]
     for path in explicit:
         if _path_is_readable_dir(path) and _dir_has_required_csv(path):
-            return path
+            ordered.append(path)
 
-    if not _path_is_readable_dir(root):
-        return None
-    hits: list[Path] = []
     try:
-        children = list(root.iterdir())
+        children = sorted(root.iterdir(), key=lambda p: p.name.lower())
     except OSError:
-        return None
+        children = []
     for child in children:
-        if not child.is_dir():
+        if not _path_is_readable_dir(child):
             continue
         if _dir_has_required_csv(child):
-            hits.append(child)
+            ordered.append(child)
         try:
-            subdirs = list(child.iterdir())
+            subdirs = sorted(child.iterdir(), key=lambda p: p.name.lower())
         except OSError:
             continue
         for sub in subdirs:
-            if sub.is_dir() and _dir_has_required_csv(sub):
-                hits.append(sub)
-    if not hits:
-        return None
-    preferred = [
-        p
-        for p in hits
-        if config.KAGGLE_COMPETITION in p.name.lower()
-    ]
-    if len(preferred) == 1:
-        return preferred[0]
-    if len(hits) == 1:
-        return hits[0]
-    names = ", ".join(str(p) for p in hits)
-    raise RuntimeError(
-        "Несколько каталогов с данными в /kaggle/input: " + names
-    )
+            if _path_is_readable_dir(sub) and _dir_has_required_csv(sub):
+                ordered.append(sub)
+    return ordered
+
+
+def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
+    """
+    Первый каталог с CSV в /kaggle/input.
+
+    Несколько путей к одним данным (симлинки) дедуплицируются по realpath.
+    """
+    seen: set[str] = set()
+    for cand in iter_kaggle_data_dir_candidates(root):
+        key = _canonical_dir_key(cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        return cand
+    return None
 
 
 def _kaggle_credentials_present() -> bool:
@@ -234,6 +247,8 @@ def load_data(
     """Загрузка таблиц и метаданных."""
     local = Path(data_dir) if data_dir else Path("data")
     resolved, source = resolve_data_dir(local, allow_download=allow_download)
+    if source == "kaggle_input":
+        print(f"[avo_llm2] Каталог данных Kaggle: {resolved}")
     hashes = verify_sha256(resolved, required=sha256_required)
 
     passages = _read_csv(resolved / "passages.csv")

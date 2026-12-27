@@ -47,5 +47,5 @@ def write_submission(
         }
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(path, index=False)
+    df.to_csv(path, index=False, lineterminator="\n")
     return df

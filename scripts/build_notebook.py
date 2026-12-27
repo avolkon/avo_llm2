@@ -176,7 +176,16 @@ def build() -> None:
             "from sklearn.metrics.pairwise import cosine_similarity\n\n"
             "SEED = 42\nrandom.seed(SEED)\nnp.random.seed(SEED)\n"
             "torch.manual_seed(SEED)\nif torch.cuda.is_available():\n"
-            "    torch.cuda.manual_seed_all(SEED)\nprint('CUDA:', torch.cuda.is_available())\n",
+            "    torch.cuda.manual_seed_all(SEED)\n"
+            "try:\n"
+            "    if Path('/kaggle/working').is_dir():\n"
+            "        hf_cache = Path('/kaggle/working/.cache/huggingface')\n"
+            "        hf_cache.mkdir(parents=True, exist_ok=True)\n"
+            "        os.environ.setdefault('HF_HOME', str(hf_cache))\n"
+            "        os.environ.setdefault('TRANSFORMERS_CACHE', str(hf_cache))\n"
+            "except OSError:\n"
+            "    pass\n"
+            "print('CUDA devices:', torch.cuda.device_count())\n",
         )
     )
 
@@ -194,35 +203,28 @@ def build() -> None:
         )
     )
 
-    kaggle_list = ",\n    ".join(f"Path({p!r})" for p in KAGGLE_DATA_DIRS)
     cells.append(
         code_cell(
             "§2.1: пути и загрузка",
             "SHA256_REQUIRED = False\n"
-            f"data_candidates = [\n    {kaggle_list},\n"
-            "    Path.cwd() / 'data',\n"
-            "    Path.cwd().parent / 'data',\n"
-            "]\n"
-            "bundle = None\n"
-            "for cand in data_candidates:\n"
-            "    try:\n"
-            "        if not cand.is_dir():\n"
-            "            continue\n"
-            "    except OSError:\n"
-            "        continue\n"
-            "    try:\n"
-            "        bundle = load_data(\n"
-            "            cand, allow_download=False, "
+            "LOCAL_DATA = Path.cwd() / 'data'\n"
+            "if not LOCAL_DATA.is_dir():\n"
+            "    alt = Path.cwd().parent / 'data'\n"
+            "    if alt.is_dir():\n"
+            "        LOCAL_DATA = alt\n"
+            "try:\n"
+            "    bundle = load_data(\n"
+            "        LOCAL_DATA, allow_download=False, "
             "sha256_required=SHA256_REQUIRED\n"
-            "        )\n"
-            "        break\n"
-            "    except FileNotFoundError:\n"
-            "        continue\n"
-            "if bundle is None:\n"
-            "    bundle = load_data(Path('data'), allow_download=True, "
-            "sha256_required=SHA256_REQUIRED)\n"
+            "    )\n"
+            "except FileNotFoundError:\n"
+            "    bundle = load_data(\n"
+            "        LOCAL_DATA, allow_download=True, "
+            "sha256_required=SHA256_REQUIRED\n"
+            "    )\n"
             "schema = bundle['schema']\n"
             "print('Источник:', bundle['source'])\n"
+            "print('Каталог данных:', bundle['data_dir'])\n"
             "display(pd.DataFrame(\n"
             "    [{'file': k, 'sha256': v} for k, v in bundle['sha256'].items()]\n"
             "))\n",
