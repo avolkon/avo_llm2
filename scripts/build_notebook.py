@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,39 +27,79 @@ MODULES_IN_ORDER = [
     "submission.py",
 ]
 
+KAGGLE_DATA_DIRS = [
+    "/kaggle/input/mephi-llm-rag-sberquad",
+    "/kaggle/input/competitions/mephi-llm-rag-sberquad",
+]
 
-def strip_module_header(source: str) -> str:
-    """Убрать импорты avo_llm2 и docstring модуля."""
-    lines = source.splitlines()
-    out: list[str] = []
-    skip_doc = False
-    skip_import = False
-    for line in lines:
-        if line.startswith('"""') and not out:
-            skip_doc = True
-            if line.count('"""') >= 2:
-                skip_doc = False
-            continue
-        if skip_doc:
-            if '"""' in line:
-                skip_doc = False
-            continue
-        stripped = line.strip()
-        if skip_import:
-            if stripped.endswith(")") or stripped.endswith(","):
-                if stripped.endswith(")"):
-                    skip_import = False
-                continue
-            skip_import = False
-        if stripped.startswith("from avo_llm2") or stripped.startswith(
-            "import avo_llm2"
-        ):
-            skip_import = stripped.endswith("(") or stripped.endswith(",")
-            continue
-        if "avo_llm2" in line and ("import" in line or "from" in line):
-            continue
-        out.append(line)
-    return "\n".join(out).strip() + "\n"
+
+def _is_module_docstring(node: ast.stmt) -> bool:
+    if not isinstance(node, ast.Expr):
+        return False
+    val = node.value
+    if isinstance(val, ast.Constant) and isinstance(val.value, str):
+        return True
+    return isinstance(val, ast.Str)  # type: ignore[attr-defined]
+
+
+def strip_avo_imports_and_module_docstring(source: str) -> str:
+    """Удалить только модульный docstring и импорты avo_llm2 (по AST)."""
+    lines = source.splitlines(keepends=True)
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        raise
+
+    drop: set[int] = set()
+    if tree.body and _is_module_docstring(tree.body[0]):
+        node = tree.body[0]
+        end = node.end_lineno or node.lineno
+        drop.update(range(node.lineno, end + 1))
+
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if mod == "avo_llm2" or mod.startswith("avo_llm2."):
+                end = node.end_lineno or node.lineno
+                drop.update(range(node.lineno, end + 1))
+        elif isinstance(node, ast.Import):
+            if any(a.name.split(".")[0] == "avo_llm2" for a in node.names):
+                end = node.end_lineno or node.lineno
+                drop.update(range(node.lineno, end + 1))
+
+    kept: list[str] = []
+    for lineno, line in enumerate(lines, start=1):
+        if lineno not in drop:
+            kept.append(line)
+    text = "".join(kept).strip()
+    if text:
+        text += "\n"
+    return text
+
+
+def count_defs(source: str) -> dict[str, int]:
+    tree = ast.parse(source)
+    classes = sum(1 for n in ast.walk(tree) if isinstance(n, ast.ClassDef))
+    dataclasses = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for dec in node.decorator_list:
+                name = dec.id if isinstance(dec, ast.Name) else None
+                if isinstance(dec, ast.Attribute):
+                    name = dec.attr
+                if name == "dataclass":
+                    dataclasses += 1
+    return {"classes": classes, "dataclasses": dataclasses}
+
+
+def validate_stripped_modules() -> None:
+    """Сверка: после вырезания импортов не теряются class/@dataclass."""
+    for name in MODULES_IN_ORDER:
+        raw = (SRC / name).read_text(encoding="utf-8")
+        stripped = strip_avo_imports_and_module_docstring(raw)
+        ast.parse(stripped)
+        if count_defs(raw) != count_defs(stripped):
+            raise RuntimeError(f"Потеряны определения при сборке модуля {name}")
 
 
 def code_cell(title: str, source: str) -> dict:
@@ -80,16 +122,28 @@ def md_cell(text: str) -> dict:
 
 
 def build() -> None:
-    lib_blocks = []
+    validate_stripped_modules()
+
+    lib_blocks: list[str] = []
     for name in MODULES_IN_ORDER:
-        text = strip_module_header((SRC / name).read_text(encoding="utf-8"))
-        lib_blocks.append(text)
+        raw = (SRC / name).read_text(encoding="utf-8")
+        lib_blocks.append(strip_avo_imports_and_module_docstring(raw))
+
     config_source = (SRC / "config.py").read_text(encoding="utf-8")
     config_names = re.findall(r"^([A-Z][A-Z0-9_]*) =", config_source, re.M)
     library_code = "\n\n".join(lib_blocks)
     for name in config_names:
         library_code = library_code.replace(f"config.{name}", name)
     library_code = library_code.replace("config.DATA_SHA256", "DATA_SHA256")
+    ast.parse(library_code)
+    for i, line in enumerate(library_code.splitlines(), start=1):
+        if "avo_llm2" in line and (
+            line.strip().startswith("from ") or " import " in line
+        ):
+            raise RuntimeError(
+                f"В библиотеке ноутбука остался импорт avo_llm2, строка {i}: "
+                f"{line.strip()}"
+            )
 
     cells: list[dict] = []
 
@@ -116,7 +170,7 @@ def build() -> None:
             "import re\nimport string\nimport subprocess\nimport time\nimport zipfile\n"
             "from abc import ABC, abstractmethod\nfrom collections import Counter\n"
             "from dataclasses import asdict, dataclass, field\n"
-            "from pathlib import Path\nfrom typing import Any, Iterable, Sequence\n\n"
+            "from pathlib import Path\nfrom typing import Any, Callable, Iterable, Sequence\n\n"
             "import matplotlib.pyplot as plt\nimport numpy as np\nimport pandas as pd\n"
             "import torch\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n"
             "from sklearn.metrics.pairwise import cosine_similarity\n\n"
@@ -140,19 +194,22 @@ def build() -> None:
         )
     )
 
+    kaggle_list = ",\n    ".join(f"Path({p!r})" for p in KAGGLE_DATA_DIRS)
     cells.append(
         code_cell(
             "§2.1: пути и загрузка",
             "SHA256_REQUIRED = False\n"
-            "data_candidates = [Path.cwd() / 'data', Path.cwd().parent / 'data']\n"
-            "try:\n"
-            "    kaggle_data = Path('/kaggle/input/mephi-llm-rag-sberquad')\n"
-            "    if kaggle_data.is_dir():\n"
-            "        data_candidates.insert(0, kaggle_data)\n"
-            "except OSError:\n"
-            "    pass\n"
+            f"data_candidates = [\n    {kaggle_list},\n"
+            "    Path.cwd() / 'data',\n"
+            "    Path.cwd().parent / 'data',\n"
+            "]\n"
             "bundle = None\n"
             "for cand in data_candidates:\n"
+            "    try:\n"
+            "        if not cand.is_dir():\n"
+            "            continue\n"
+            "    except OSError:\n"
+            "        continue\n"
             "    try:\n"
             "        bundle = load_data(\n"
             "            cand, allow_download=False, "
@@ -261,82 +318,54 @@ def build() -> None:
             "skip_llm = RUN_QUICK or not torch.cuda.is_available()\n"
             "skip_e5 = RUN_QUICK\n"
             "skip_ext = RUN_QUICK\n"
-            "run_cfg = RunConfig(\n"
-            "    data_dir=DATA_DIR_HINT,\n"
-            "    quick=RUN_QUICK,\n"
-            "    skip_llm=skip_llm,\n"
-            "    skip_e5=skip_e5,\n"
-            "    skip_extractive=skip_ext,\n"
-            "    write_submission=False,\n"
+            "configs = [PipelineConfig(retriever='tfidf', extractor='baseline')]\n"
+            "if not skip_e5:\n"
+            "    configs += [\n"
+            "        PipelineConfig(retriever='bm25', extractor='baseline'),\n"
+            "        PipelineConfig(retriever='e5', extractor='baseline'),\n"
+            "        PipelineConfig(retriever='hybrid', extractor='baseline'),\n"
+            "    ]\n"
+            "if not skip_ext:\n"
+            "    configs.append(\n"
+            "        PipelineConfig(retriever='bm25', extractor='extractive', top_k=3)\n"
+            "    )\n"
+            "if not skip_llm:\n"
+            "    configs.append(\n"
+            "        PipelineConfig(\n"
+            "            retriever='hybrid', extractor='llm', top_k=3, "
+            "llm_prompt_id='short_ru'\n"
+            "        )\n"
+            "    )\n"
+            "fit_row = splits['fit'].iloc[0]\n"
+            "ex = (\n"
+            "    str(fit_row[schema['question']]),\n"
+            "    str(bundle['passages'].set_index(schema['passage_id']).loc[\n"
+            "        fit_row[schema['gold_passage']], schema['passage_text']\n"
+            "    ]),\n"
+            "    str(fit_row[schema['answer']]).split('|')[0],\n"
             ")\n"
-            "from avo_llm2.cli import build_experiment_configs, _pipeline_factory\n"
-            "configs = build_experiment_configs(run_cfg)\n"
-            "factory = _pipeline_factory(bundle | {'splits': splits}, run_cfg)\n"
-            "rows = run_experiment_grid(factory, configs, dev_df, schema)\n"
-            "exp_table = pd.DataFrame(\n"
-            "    [{'config': r['config'], 'token_f1': r['token_f1'], "
-            "'seconds': r['seconds']} for r in rows]\n"
-            ").sort_values('token_f1', ascending=False)\n"
-            "display(exp_table)\n",
+            "rows = []\n"
+            "for cfg in configs:\n"
+            "    t0 = time.perf_counter()\n"
+            "    pipe = RAGPipeline(\n"
+            "        bundle['passages'], schema, cfg, llm_example=ex,\n"
+            "        skip_e5=skip_e5, skip_llm=skip_llm, skip_extractive=skip_ext,\n"
+            "    )\n"
+            "    pipe.fit()\n"
+            "    m = evaluate_pipeline(pipe, dev_df, schema)\n"
+            "    rows.append(\n"
+            "        {\n"
+            "            'config': cfg.label(),\n"
+            "            'token_f1': m['token_f1'],\n"
+            "            'seconds': time.perf_counter() - t0,\n"
+            "            'pipeline_config': asdict(cfg),\n"
+            "        }\n"
+            "    )\n"
+            "exp_table = pd.DataFrame(rows).sort_values('token_f1', ascending=False)\n"
+            "display(exp_table)\n"
+            "best = pick_best_config(rows)\n"
+            "best_cfg = PipelineConfig(**best['pipeline_config'])\n",
         )
-    )
-
-    # Fix notebook cell - cannot import from avo_llm2.cli - need inline build_experiment_configs
-    # I'll replace that cell to duplicate minimal experiment loop without cli import
-
-    cells[-1] = code_cell(
-        "§6.1: сетка экспериментов",
-        "RUN_QUICK = os.environ.get('AVO_NOTEBOOK_QUICK', '0') == '1'\n"
-        "skip_llm = RUN_QUICK or not torch.cuda.is_available()\n"
-        "skip_e5 = RUN_QUICK\n"
-        "skip_ext = RUN_QUICK\n"
-        "configs = [PipelineConfig(retriever='tfidf', extractor='baseline')]\n"
-        "if not skip_e5:\n"
-        "    configs += [\n"
-        "        PipelineConfig(retriever='bm25', extractor='baseline'),\n"
-        "        PipelineConfig(retriever='e5', extractor='baseline'),\n"
-        "        PipelineConfig(retriever='hybrid', extractor='baseline'),\n"
-        "    ]\n"
-        "if not skip_ext:\n"
-        "    configs.append(\n"
-        "        PipelineConfig(retriever='bm25', extractor='extractive', top_k=3)\n"
-        "    )\n"
-        "if not skip_llm:\n"
-        "    configs.append(\n"
-        "        PipelineConfig(\n"
-        "            retriever='hybrid', extractor='llm', top_k=3, "
-        "llm_prompt_id='short_ru'\n"
-        "        )\n"
-        "    )\n"
-        "fit_row = splits['fit'].iloc[0]\n"
-        "ex = (\n"
-        "    str(fit_row[schema['question']]),\n"
-        "    str(bundle['passages'].set_index(schema['passage_id']).loc[\n"
-        "        fit_row[schema['gold_passage']], schema['passage_text']\n"
-        "    ]),\n"
-        "    str(fit_row[schema['answer']]).split('|')[0],\n"
-        ")\n"
-        "rows = []\n"
-        "for cfg in configs:\n"
-        "    t0 = time.perf_counter()\n"
-        "    pipe = RAGPipeline(\n"
-        "        bundle['passages'], schema, cfg, llm_example=ex,\n"
-        "        skip_e5=skip_e5, skip_llm=skip_llm, skip_extractive=skip_ext,\n"
-        "    )\n"
-        "    pipe.fit()\n"
-        "    m = evaluate_pipeline(pipe, dev_df, schema)\n"
-        "    rows.append(\n"
-        "        {\n"
-        "            'config': cfg.label(),\n"
-        "            'token_f1': m['token_f1'],\n"
-        "            'seconds': time.perf_counter() - t0,\n"
-        "            'pipeline_config': asdict(cfg),\n"
-        "        }\n"
-        "    )\n"
-        "exp_table = pd.DataFrame(rows).sort_values('token_f1', ascending=False)\n"
-        "display(exp_table)\n"
-        "best = pick_best_config(rows)\n"
-        "best_cfg = PipelineConfig(**best['pipeline_config'])\n",
     )
 
     cells.append(
@@ -404,4 +433,8 @@ def build() -> None:
 
 
 if __name__ == "__main__":
-    build()
+    try:
+        build()
+    except Exception as exc:
+        print("build failed:", exc, file=sys.stderr)
+        raise

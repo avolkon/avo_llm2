@@ -17,8 +17,10 @@ from avo_llm2.metrics import (
     aggregate_retrieval,
     mean_token_f1,
     parse_references,
+    token_f1,
 )
 from avo_llm2.pipeline import RAGPipeline
+from avo_llm2.retrieval import Hit
 
 
 def set_seed(seed: int = config.SEED) -> None:
@@ -86,8 +88,6 @@ def evaluate_pipeline(
 
     preds = [a.text for a in pipeline.answer_batch(questions, hits)]
     f1 = mean_token_f1(preds, refs)
-
-    from avo_llm2.retrieval import Hit
 
     oracle_hits: list[list[Hit]] = []
     passage_lookup = pipeline.passage_lookup
@@ -167,9 +167,6 @@ def error_analysis(
     max_examples: int = 8,
 ) -> dict[str, Any]:
     """Разделение ошибок поиска и извлечения."""
-    from avo_llm2.metrics import token_f1
-    from avo_llm2.retrieval import Hit
-
     retrieval_errors = []
     extraction_errors = []
     lucky_wrong_passage = []

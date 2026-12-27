@@ -20,6 +20,7 @@ submission*.csv
 # Jupyter
 .ipynb_checkpoints/
 notebooks/executed.ipynb
+notebooks/executed_quick.ipynb
 
 # Кэши моделей и результаты разработки
 .cache/

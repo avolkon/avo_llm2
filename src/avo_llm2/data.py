@@ -90,20 +90,38 @@ def _path_is_readable_dir(path: Path) -> bool:
         return False
 
 
+def _dir_has_required_csv(directory: Path) -> bool:
+    return all((directory / name).is_file() for name in REQUIRED_FILES)
+
+
 def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
     """Поиск каталога с нужными CSV в /kaggle/input."""
+    explicit = [
+        root / config.KAGGLE_COMPETITION,
+        root / "competitions" / config.KAGGLE_COMPETITION,
+    ]
+    for path in explicit:
+        if _path_is_readable_dir(path) and _dir_has_required_csv(path):
+            return path
+
     if not _path_is_readable_dir(root):
         return None
     hits: list[Path] = []
-    for child in root.iterdir():
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return None
+    for child in children:
         if not child.is_dir():
             continue
-        if all((child / name).is_file() for name in REQUIRED_FILES):
+        if _dir_has_required_csv(child):
             hits.append(child)
-        for sub in child.iterdir():
-            if sub.is_dir() and all(
-                (sub / name).is_file() for name in REQUIRED_FILES
-            ):
+        try:
+            subdirs = list(child.iterdir())
+        except OSError:
+            continue
+        for sub in subdirs:
+            if sub.is_dir() and _dir_has_required_csv(sub):
                 hits.append(sub)
     if not hits:
         return None
