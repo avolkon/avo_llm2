@@ -24,6 +24,7 @@ def normalize(text: str) -> str:
 
 
 def _token_f1_single(prediction: str, reference: str) -> float:
+    """Считает token F1 для одной пары предсказание/эталон."""
     pred_tokens = normalize(prediction).split()
     ref_tokens = normalize(reference).split()
     if not pred_tokens and not ref_tokens:

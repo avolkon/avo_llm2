@@ -26,6 +26,7 @@ class RAGPipeline:
         skip_llm: bool = False,
         skip_extractive: bool = False,
     ) -> None:
+        """Создаёт конвейер RAG с заданной конфигурацией."""
         self.passages = passages
         self.schema = schema
         self.cfg = cfg
@@ -57,7 +58,11 @@ class RAGPipeline:
         id_col = "chunk_id" if self.cfg.use_chunks else "passage_id"
         self._retriever.fit(self._corpus, text_col="text", id_col=id_col)
 
-    def retrieve(self, questions: Sequence[str], k: int | None = None) -> list[list[Hit]]:
+    def retrieve(
+        self,
+        questions: Sequence[str],
+        k: int | None = None,
+    ) -> list[list[Hit]]:
         """Поиск top-k; для окон возвращаются passage_id родителя."""
         assert self._retriever is not None
         kk = k or self.cfg.top_k
@@ -85,7 +90,10 @@ class RAGPipeline:
                         score=hit.score,
                         rank=hit.rank,
                     )
-            ordered = sorted(agg.values(), key=lambda h: (-h.score, h.passage_id))
+            ordered = sorted(
+                agg.values(),
+                key=lambda h: (-h.score, h.passage_id),
+            )
             for i, h in enumerate(ordered[:kk], start=1):
                 h.rank = i
             remapped.append(ordered[:kk])

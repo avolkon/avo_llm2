@@ -57,6 +57,7 @@ class LocalLLM:
     """Qwen2.5-1.5B-Instruct без ключей."""
 
     def __init__(self) -> None:
+        """Создаёт объект с пустым состоянием."""
         self._tokenizer = None
         self._model = None
         self._device = torch.device(
@@ -64,6 +65,7 @@ class LocalLLM:
         )
 
     def load(self) -> None:
+        """Загружает модель в память."""
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         if self._model is not None:
@@ -83,6 +85,7 @@ class LocalLLM:
         self._model.eval()
 
     def unload(self) -> None:
+        """Выгружает модель из памяти."""
         if self._model is not None:
             del self._model
             self._model = None
@@ -93,6 +96,7 @@ class LocalLLM:
             torch.cuda.empty_cache()
 
     def _generate_one(self, prompt: str) -> str:
+        """Генерирует короткий ответ по промпту."""
         assert self._tokenizer is not None and self._model is not None
         inputs = self._tokenizer(
             prompt,

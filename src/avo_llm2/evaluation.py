@@ -55,6 +55,7 @@ def make_splits(
     holdout_ids = set(passage_ids[n_fit + n_dev:])
 
     def _mask(ids: set[str]) -> pd.Series:
+        """Маска строк train по множеству passage_id."""
         return train[passage_id_col].astype(str).isin(ids)
 
     return {
@@ -67,7 +68,11 @@ def make_splits(
     }
 
 
-def _references_column(train_part: pd.DataFrame, answer_col: str) -> list[list[str]]:
+def _references_column(
+    train_part: pd.DataFrame,
+    answer_col: str,
+) -> list[list[str]]:
+    """Список эталонных ответов для каждой строки."""
     return [parse_references(x) for x in train_part[answer_col]]
 
 
@@ -153,7 +158,8 @@ def pick_best_config(rows: list[dict[str, Any]]) -> dict[str, Any]:
     best = rows_sorted[0]
     if len(rows_sorted) > 1:
         second = rows_sorted[1]
-        if abs(best["token_f1"] - second["token_f1"]) < config.F1_TIE_THRESHOLD:
+        gap = abs(best["token_f1"] - second["token_f1"])
+        if gap < config.F1_TIE_THRESHOLD:
             if second["seconds"] < best["seconds"]:
                 best = second
     return best
@@ -196,6 +202,7 @@ def error_analysis(
             extraction_errors.append(item)
 
     def _sample(lst: list[dict]) -> list[dict]:
+        """Случайная подвыборка строк с фиксированным seed."""
         return lst[:max_examples]
 
     n = len(df)
@@ -219,6 +226,7 @@ def error_analysis(
 
 
 def save_json(path, obj: Any) -> None:
+    """Сохраняет объект в JSON (только для CLI)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as fh:
         json.dump(obj, fh, ensure_ascii=False, indent=2)

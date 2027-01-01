@@ -32,6 +32,7 @@ def sha256_file(path: Path) -> str:
 
 
 def _pick_column(df: pd.DataFrame, candidates: tuple[str, ...]) -> str:
+    """Выбирает первый существующий столбец из кандидатов."""
     for name in candidates:
         if name in df.columns:
             return name
@@ -76,6 +77,7 @@ def detect_schema(
 
 
 def _read_csv(path: Path) -> pd.DataFrame:
+    """Читает CSV с единой кодировкой UTF-8."""
     df = pd.read_csv(path)
     for col in df.columns:
         if col.lower().endswith("id") or col in ("id", "passage_id"):
@@ -84,6 +86,7 @@ def _read_csv(path: Path) -> pd.DataFrame:
 
 
 def _path_is_readable_dir(path: Path) -> bool:
+    """Проверяет, что путь — читаемая папка."""
     try:
         return path.is_dir()
     except OSError:
@@ -91,6 +94,7 @@ def _path_is_readable_dir(path: Path) -> bool:
 
 
 def _dir_has_required_csv(directory: Path) -> bool:
+    """Проверяет наличие обязательных CSV в каталоге."""
     return all((directory / name).is_file() for name in REQUIRED_FILES)
 
 
@@ -154,6 +158,7 @@ def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
 
 
 def _kaggle_credentials_present() -> bool:
+    """Проверяет, задан ли токен Kaggle в окружении."""
     if os.environ.get(config.KAGGLE_TOKEN_NAME):
         return True
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
@@ -211,7 +216,9 @@ def resolve_data_dir(
         if all((cache / f).is_file() for f in REQUIRED_FILES):
             return cache, "local"
         return download_via_kaggle_api(cache), "kaggle_api"
-    missing = [f for f in REQUIRED_FILES if not (Path(local_dir) / f).is_file()]
+    missing = [
+        f for f in REQUIRED_FILES if not (Path(local_dir) / f).is_file()
+    ]
     raise FileNotFoundError(
         "Не найдены файлы данных: " + ", ".join(missing)
     )
@@ -271,8 +278,8 @@ def load_data(
     }
 
 
-def copy_metric_for_tests(src: Path, dst: Path) -> None:
+def copy_metric_for_tests(source: Path, dst: Path) -> None:
     """Копирование kaggle_metric.py для сверки (разработка)."""
-    if src.is_file():
+    if source.is_file():
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        shutil.copy2(source, dst)

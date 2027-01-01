@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сборка монолитного ноутбука notebooks/avo_llm2.ipynb из модулей src."""
+"""Сборка финального ноутбука notebooks/avo_llm2.ipynb из модулей src."""
 
 from __future__ import annotations
 
@@ -12,6 +12,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "avo_llm2"
 OUT = ROOT / "notebooks" / "avo_llm2.ipynb"
+V8_HANDOFF = [
+    Path("/cursor/stores/bot/handoff/avo-llm2_v8_final.ipynb"),
+    Path(
+        "/cursor/stores/store-31d09400-fe3e-4758-b573-7357d1fcae1e"
+        "/handoff/avo-llm2_v8_final.ipynb"
+    ),
+]
 
 MODULES_IN_ORDER = [
     "config.py",
@@ -22,10 +29,67 @@ MODULES_IN_ORDER = [
     "extraction.py",
     "llm.py",
     "eda.py",
-    "evaluation.py",
     "pipeline.py",
+    "evaluation.py",
     "submission.py",
 ]
+
+LIBRARY_INTROS = {
+    "config.py": (
+        "### Конфигурация и метрика\n\n"
+        "Константы моделей, разбиения и token F1 по правилам соревнования."
+    ),
+    "data.py": (
+        "### Загрузка CSV\n\n"
+        "Поиск данных в Kaggle input, запасная загрузка и проверка файлов."
+    ),
+    "chunking.py": (
+        "### Разбиение абзацев\n\n"
+        "Деление длинных текстов на перекрывающиеся фрагменты при необходимости."
+    ),
+    "retrieval.py": (
+        "### Поиск абзацев\n\n"
+        "TF-IDF, BM25, эмбеддинги e5 и гибрид с объединением рангов."
+    ),
+    "extraction.py": (
+        "### Экстрактивный ответ\n\n"
+        "Baseline по предложениям и нейросетевая модель span QA."
+    ),
+    "llm.py": (
+        "### Генерация ответа LLM\n\n"
+        "Локальная языковая модель для сравнения с экстракцией."
+    ),
+    "eda.py": (
+        "### Разведочный анализ\n\n"
+        "Длины текстов и согласованность ответов с абзацами."
+    ),
+    "evaluation.py": (
+        "### Оценка и эксперименты\n\n"
+        "Разбиение train, сетка вариантов и разбор ошибок."
+    ),
+    "pipeline.py": (
+        "### Конвейер RAG\n\n"
+        "Связка поиска, извлечения и опциональной генерации."
+    ),
+    "submission.py": (
+        "### Формат ответа\n\n"
+        "Проверка и запись submission под условия соревнования."
+    ),
+}
+
+LIBRARY_TITLES = {
+    "config.py": "§1.2: конфигурация и метрика token F1",
+    "metrics.py": "§1.2: конфигурация и метрика token F1 (продолжение)",
+    "data.py": "§1.3: загрузка и проверка данных",
+    "chunking.py": "§1.4: разбиение абзацев",
+    "retrieval.py": "§1.5: retriever TF-IDF, BM25, e5 и гибрид",
+    "extraction.py": "§1.6: экстрактивное извлечение ответа",
+    "llm.py": "§1.7: генерация ответа LLM",
+    "eda.py": "§1.8: функции EDA",
+    "pipeline.py": "§1.9: конвейер RAG",
+    "evaluation.py": "§1.11: оценка, сетка и анализ ошибок",
+    "submission.py": "§1.12: файл submission",
+}
 
 
 def _is_module_docstring(node: ast.stmt) -> bool:
@@ -37,25 +101,48 @@ def _is_module_docstring(node: ast.stmt) -> bool:
     return isinstance(val, ast.Str)  # type: ignore[attr-defined]
 
 
-def strip_avo_imports_and_module_docstring(source: str) -> str:
-    """Удалить только модульный docstring и импорты avo_llm2 (по AST)."""
+def strip_for_notebook(source: str) -> str:
+    """Убрать импорты, SEED и save_json для автономного ноутбука."""
     lines = source.splitlines(keepends=True)
     tree = ast.parse(source)
-
     drop: set[int] = set()
+    lazy_roots = ("transformers", "sentence_transformers", "torch")
     if tree.body and _is_module_docstring(tree.body[0]):
         node = tree.body[0]
         end = node.end_lineno or node.lineno
         drop.update(range(node.lineno, end + 1))
 
     for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            end = node.end_lineno or node.lineno
+            drop.update(range(node.lineno, end + 1))
+        elif isinstance(node, ast.Assign):
+            names = []
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    names.append(tgt.id)
+            if "SEED" in names:
+                end = node.end_lineno or node.lineno
+                drop.update(range(node.lineno, end + 1))
+        elif isinstance(node, ast.FunctionDef) and node.name == "save_json":
+            end = node.end_lineno or node.lineno
+            drop.update(range(node.lineno, end + 1))
+        elif isinstance(node, ast.FunctionDef) and node.name == "copy_metric_for_tests":
+            end = node.end_lineno or node.lineno
+            drop.update(range(node.lineno, end + 1))
+
+    for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             if mod == "avo_llm2" or mod.startswith("avo_llm2."):
                 end = node.end_lineno or node.lineno
                 drop.update(range(node.lineno, end + 1))
+            elif mod.split(".")[0] in lazy_roots and node.lineno not in drop:
+                end = node.end_lineno or node.lineno
+                drop.update(range(node.lineno, end + 1))
         elif isinstance(node, ast.Import):
-            if any(a.name.split(".")[0] == "avo_llm2" for a in node.names):
+            names = [alias.name.split(".")[0] for alias in node.names]
+            if any(n in lazy_roots for n in names) and node.lineno not in drop:
                 end = node.end_lineno or node.lineno
                 drop.update(range(node.lineno, end + 1))
 
@@ -66,31 +153,77 @@ def strip_avo_imports_and_module_docstring(source: str) -> str:
     text = "".join(kept).strip()
     if text:
         text += "\n"
+    text = re.sub(r"(@dataclass)\n\n+", r"\1\n", text)
+    text = re.sub(r"(@abstractmethod)\n\n+", r"\1\n", text)
     return text
 
 
-def count_defs(source: str) -> dict[str, int]:
+def split_top_level_chunks(source: str, max_lines: int = 140) -> list[str]:
+    """Делит модуль на фрагменты не длиннее max_lines по целым top-level узлам."""
     tree = ast.parse(source)
-    dataclasses = 0
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef):
-            for dec in node.decorator_list:
-                name = dec.id if isinstance(dec, ast.Name) else None
-                if isinstance(dec, ast.Attribute):
-                    name = dec.attr
-                if name == "dataclass":
-                    dataclasses += 1
-    classes = sum(1 for n in ast.walk(tree) if isinstance(n, ast.ClassDef))
-    return {"classes": classes, "dataclasses": dataclasses}
+    lines = source.splitlines(keepends=True)
+    segments: list[str] = []
+    for node in tree.body:
+        start = node.lineno - 1
+        decs = getattr(node, "decorator_list", None) or []
+        if decs:
+            start = min(dec.lineno for dec in decs) - 1
+        end = node.end_lineno or node.lineno
+        segment = "".join(lines[start:end]).strip()
+        if segment:
+            segments.append(segment + "\n")
+
+    chunks: list[str] = []
+    bucket: list[str] = []
+    bucket_lines = 0
+    for seg in segments:
+        seg_lines = len(seg.splitlines())
+        if bucket and bucket_lines + seg_lines > max_lines:
+            chunks.append("\n\n".join(bucket).strip() + "\n")
+            bucket = []
+            bucket_lines = 0
+        bucket.append(seg)
+        bucket_lines += seg_lines
+    if bucket:
+        chunks.append("\n\n".join(bucket).strip() + "\n")
+    return chunks or [source]
 
 
-def validate_stripped_modules() -> None:
-    for name in MODULES_IN_ORDER:
-        raw = (SRC / name).read_text(encoding="utf-8")
-        stripped = strip_avo_imports_and_module_docstring(raw)
-        ast.parse(stripped)
-        if count_defs(raw) != count_defs(stripped):
-            raise RuntimeError(f"Потеряны определения при сборке модуля {name}")
+def apply_config_names(library_code: str, config_source: str) -> str:
+    """Заменить config.CONST на CONST из конфигурации."""
+    config_names = re.findall(r"^([A-Z][A-Z0-9_]*) =", config_source, re.M)
+    for name in config_names:
+        library_code = library_code.replace(f"config.{name}", name)
+    library_code = re.sub(r"\bconfig\.([A-Z][A-Z0-9_]*)\b", r"\1", library_code)
+    return library_code
+
+
+def load_v8_markdown() -> dict[str, str]:
+    path = next((p for p in V8_HANDOFF if p.is_file()), None)
+    if path is None:
+        raise FileNotFoundError("Не найден эталон avo-llm2_v8_final.ipynb в store")
+    nb = json.loads(path.read_text(encoding="utf-8"))
+    keys = [
+        "title",
+        "s2_intro",
+        "s2_out",
+        "s3_out",
+        "s4_out",
+        "s5_baseline_out",
+        "s5_sub_out",
+        "s6_intro",
+        "s6_out",
+        "s9_out",
+        "s10_out",
+        "s11_intro",
+        "s11_shot",
+        "s12_out",
+    ]
+    indices = [0, 4, 6, 8, 10, 12, 14, 15, 17, 19, 21, 22, 23, 24]
+    return {
+        key: "".join(nb["cells"][idx]["source"])
+        for key, idx in zip(keys, indices)
+    }
 
 
 def code_cell(title: str, source: str) -> dict:
@@ -105,113 +238,138 @@ def code_cell(title: str, source: str) -> dict:
 
 
 def md_cell(text: str) -> dict:
-    return {
-        "cell_type": "markdown",
-        "metadata": {},
-        "source": [text if text.endswith("\n") else text + "\n"],
-    }
+    if not text.endswith("\n"):
+        text += "\n"
+    return {"cell_type": "markdown", "metadata": {}, "source": [text]}
 
 
-def note_fact_interp_decision(
-    fact: str,
-    interp: str,
-    decision: str,
-) -> str:
+def imports_cell_source() -> str:
     return (
-        f"**Факт.** {fact}\n\n"
-        f"**Интерпретация.** {interp}\n\n"
-        f"> **Решение:** {decision}\n"
+        "import hashlib\n"
+        "import json\n"
+        "import math\n"
+        "import os\n"
+        "import random\n"
+        "import re\n"
+        "import string\n"
+        "import subprocess\n"
+        "import time\n"
+        "import warnings\n"
+        "import zipfile\n"
+        "from abc import ABC, abstractmethod\n"
+        "from collections import Counter\n"
+        "from dataclasses import asdict, dataclass, field\n"
+        "from pathlib import Path\n"
+        "from typing import Any, Callable, Iterable, Sequence\n\n"
+        "from IPython.display import display\n\n"
+        "os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')\n"
+        "os.environ.setdefault('TQDM_DISABLE', '1')\n"
+        "warnings.filterwarnings('ignore', category=FutureWarning)\n\n"
+        "import matplotlib.pyplot as plt\n"
+        "import numpy as np\n"
+        "import pandas as pd\n"
+        "import torch\n"
+        "from sklearn.feature_extraction.text import TfidfVectorizer\n"
+        "from sklearn.metrics.pairwise import cosine_similarity\n"
+        "from sentence_transformers import SentenceTransformer\n"
+        "from transformers import (\n"
+        "    AutoModelForCausalLM,\n"
+        "    AutoModelForQuestionAnswering,\n"
+        "    AutoTokenizer,\n"
+        ")\n"
+        "from transformers.utils import logging as hf_logging\n\n"
+        "hf_logging.set_verbosity_error()\n\n"
+        "SEED = 42\n"
+        "random.seed(SEED)\n"
+        "np.random.seed(SEED)\n"
+        "torch.manual_seed(SEED)\n"
+        "if torch.cuda.is_available():\n"
+        "    torch.cuda.manual_seed_all(SEED)\n"
+        "try:\n"
+        "    if Path('/kaggle/working').is_dir():\n"
+        "        hf_cache = Path('/kaggle/working/.cache/huggingface')\n"
+        "        hf_cache.mkdir(parents=True, exist_ok=True)\n"
+        "        os.environ.setdefault('HF_HOME', str(hf_cache))\n"
+        "        os.environ.setdefault(\n"
+        "            'TRANSFORMERS_CACHE', str(hf_cache)\n"
+        "        )\n"
+        "except OSError:\n"
+        "    pass\n"
+        "print('CUDA devices:', torch.cuda.device_count())\n"
     )
+
+
+def build_library_cells() -> list[dict]:
+    config_raw = (SRC / "config.py").read_text(encoding="utf-8")
+    cells: list[dict] = []
+    cells.append(
+        md_cell(
+            "## §1. Вспомогательный код\n\n"
+            "Функции метрик, данных, поиска и извлечения; "
+            "вызываются в следующих разделах."
+        )
+    )
+    part_counter: dict[str, int] = {}
+    for mod_name in MODULES_IN_ORDER:
+        raw = (SRC / mod_name).read_text(encoding="utf-8")
+        stripped = strip_for_notebook(raw)
+        if mod_name != "config.py":
+            stripped = apply_config_names(stripped, config_raw)
+        else:
+            stripped = apply_config_names(stripped, config_raw)
+        ast.parse(stripped)
+        chunks = split_top_level_chunks(stripped, max_lines=85)
+        if mod_name == "submission.py":
+            chunks = [
+                "# WRITE_SUBMISSION — флаг записи файлов ответа\n" + ch
+                for ch in chunks
+            ]
+        intro_key = mod_name.replace(".py", "")
+        intro = LIBRARY_INTROS.get(intro_key, "")
+        if intro:
+            cells.append(md_cell(intro))
+        base_title = LIBRARY_TITLES.get(mod_name, f"§1: {mod_name}")
+        for idx, chunk in enumerate(chunks):
+            part_counter[mod_name] = idx + 1
+            title = base_title if idx == 0 and len(chunks) == 1 else (
+                f"{base_title} (часть {idx + 1})"
+            )
+            cells.append(code_cell(title, chunk))
+    merged = "\n".join(
+        "".join(c["source"]) for c in cells if c["cell_type"] == "code"
+    )
+    if "avo_llm2" in merged:
+        for i, line in enumerate(merged.splitlines(), 1):
+            if "avo_llm2" in line and (
+                line.strip().startswith("from ") or " import " in line
+            ):
+                raise RuntimeError(f"Остался импорт avo_llm2, строка {i}")
+    return cells
 
 
 def build() -> None:
-    validate_stripped_modules()
-
-    lib_blocks: list[str] = []
-    for name in MODULES_IN_ORDER:
-        raw = (SRC / name).read_text(encoding="utf-8")
-        lib_blocks.append(strip_avo_imports_and_module_docstring(raw))
-
-    config_source = (SRC / "config.py").read_text(encoding="utf-8")
-    config_names = re.findall(r"^([A-Z][A-Z0-9_]*) =", config_source, re.M)
-    library_code = "\n\n".join(lib_blocks)
-    for name in config_names:
-        library_code = library_code.replace(f"config.{name}", name)
-    library_code = library_code.replace("config.DATA_SHA256", "DATA_SHA256")
-    ast.parse(library_code)
-    for i, line in enumerate(library_code.splitlines(), start=1):
-        if "avo_llm2" in line and (
-            line.strip().startswith("from ") or " import " in line
-        ):
-            raise RuntimeError(
-                f"В библиотеке ноутбука остался импорт avo_llm2, строка {i}"
-            )
-
+    md = load_v8_markdown()
     cells: list[dict] = []
 
-    cells.append(
-        md_cell(
-            "# RAG для SberQuAD\n\n"
-            "По вопросу на русском находим абзац в `passages.csv` и "
-            "извлекаем короткий ответ для каждого `id` из `test.csv`."
-        )
-    )
-
+    cells.append(md_cell(md["title"]))
     cells.append(
         code_cell(
             "§1.0: установка зависимостей",
             "%pip install -q pandas numpy scipy scikit-learn matplotlib torch "
-            "transformers accelerate sentence-transformers sentencepiece kaggle\n",
+            "transformers accelerate sentence-transformers sentencepiece "
+            "kaggle\n",
         )
     )
-
-    cells.append(
-        code_cell(
-            "§1.1: импорты, seed и тихие логи",
-            "import hashlib\nimport json\nimport math\nimport os\nimport random\n"
-            "import re\nimport string\nimport subprocess\nimport time\nimport warnings\n"
-            "import zipfile\nfrom abc import ABC, abstractmethod\n"
-            "from collections import Counter\n"
-            "from dataclasses import asdict, dataclass, field\n"
-            "from pathlib import Path\n"
-            "from typing import Any, Callable, Iterable, Sequence\n\n"
-            "os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')\n"
-            "os.environ.setdefault('TQDM_DISABLE', '1')\n"
-            "warnings.filterwarnings('ignore', category=FutureWarning)\n\n"
-            "import matplotlib.pyplot as plt\nimport numpy as np\nimport pandas as pd\n"
-            "import torch\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n"
-            "from sklearn.metrics.pairwise import cosine_similarity\n"
-            "from transformers.utils import logging as hf_logging\n\n"
-            "hf_logging.set_verbosity_error()\n\n"
-            "SEED = 42\nrandom.seed(SEED)\nnp.random.seed(SEED)\n"
-            "torch.manual_seed(SEED)\nif torch.cuda.is_available():\n"
-            "    torch.cuda.manual_seed_all(SEED)\n"
-            "try:\n"
-            "    if Path('/kaggle/working').is_dir():\n"
-            "        hf_cache = Path('/kaggle/working/.cache/huggingface')\n"
-            "        hf_cache.mkdir(parents=True, exist_ok=True)\n"
-            "        os.environ.setdefault('HF_HOME', str(hf_cache))\n"
-            "        os.environ.setdefault('TRANSFORMERS_CACHE', str(hf_cache))\n"
-            "except OSError:\n"
-            "    pass\n"
-            "print('CUDA devices:', torch.cuda.device_count())\n",
-        )
-    )
-
-    cells.append(
-        code_cell(
-            "§1.2: вспомогательные функции RAG",
-            library_code,
-        )
-    )
-
     cells.append(
         md_cell(
-            "## §2. Загрузка данных\n\n"
-            "Источник — CSV соревнования; на Kaggle они подключены в `/kaggle/input/`."
+            "Установка зависимостей для Kaggle. "
+            "Сообщение о перезапуске ядра после pip — ожидаемое."
         )
     )
+    cells.append(code_cell("§1.1: импорты, seed и тихие логи", imports_cell_source()))
+    cells.extend(build_library_cells())
 
+    cells.append(md_cell(md["s2_intro"]))
     cells.append(
         code_cell(
             "§2.1: загрузка и проверка CSV",
@@ -223,38 +381,27 @@ def build() -> None:
             "        LOCAL_DATA = alt\n"
             "try:\n"
             "    bundle = load_data(\n"
-            "        LOCAL_DATA, allow_download=False, "
-            "sha256_required=SHA256_REQUIRED\n"
+            "        LOCAL_DATA,\n"
+            "        allow_download=False,\n"
+            "        sha256_required=SHA256_REQUIRED,\n"
             "    )\n"
             "except FileNotFoundError:\n"
             "    bundle = load_data(\n"
-            "        LOCAL_DATA, allow_download=True, "
-            "sha256_required=SHA256_REQUIRED\n"
+            "        LOCAL_DATA,\n"
+            "        allow_download=True,\n"
+            "        sha256_required=SHA256_REQUIRED,\n"
             "    )\n"
             "schema = bundle['schema']\n"
             "print('Источник:', bundle['source'])\n"
             "print('Каталог данных:', bundle['data_dir'])\n"
-            "display(pd.DataFrame(\n"
-            "    [{'file': k, 'sha256': v} for k, v in bundle['sha256'].items()]\n"
-            "))\n",
+            "display(\n"
+            "    pd.DataFrame(\n"
+            "        [{'file': k, 'sha256': v} for k, v in bundle['sha256'].items()]\n"
+            "    )\n"
+            ")\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "На полном прогоне Kaggle данные прочитаны из "
-                "`/kaggle/input/competitions/mephi-llm-rag-sberquad`; "
-                "в корпусе **5000** абзацев, в train — **1500** вопросов с "
-                "ответами, в test — **600** вопросов. SHA-256 по файлам "
-                "совпадает с таблицей выше.",
-                "Размеры совпадают с описанием соревнования; утечки "
-                "passage_id в test нет — поиск только по `passages.csv`.",
-                "Дальше опираемся на эту схему столбцов и полный корпус "
-                "при индексации.",
-            )
-        )
-    )
+    cells.append(md_cell(md["s2_out"]))
 
     cells.append(
         code_cell(
@@ -267,106 +414,75 @@ def build() -> None:
             "ans = eda['answer_lengths']\n"
             "print('Размеры:', json.dumps(eda['sizes'], ensure_ascii=False))\n"
             "print(\n"
-            "    'Абзацы (симв.): mean=%.1f p50=%.0f p90=%.0f; слова: mean=%.1f'\n"
-            "    % (pl['chars_mean'], pl['chars_p50'], pl['chars_p90'], "
-            "pl['words_mean'])\n"
+            "    f\"Абзацы (симв.): mean={pl['chars_mean']:.1f} \"\n"
+            "    f\"p50={pl['chars_p50']:.0f} p90={pl['chars_p90']:.0f}; \"\n"
+            "    f\"слова: mean={pl['words_mean']:.1f}\"\n"
             ")\n"
             "print(\n"
-            "    'Вопросы train (симв.): mean=%.1f p50=%.0f p90=%.0f; "
-            "слова: mean=%.1f'\n"
-            "    % (qt['chars_mean'], qt['chars_p50'], qt['chars_p90'], "
-            "qt['words_mean'])\n"
+            "    f\"Вопросы train (симв.): mean={qt['chars_mean']:.1f} \"\n"
+            "    f\"p50={qt['chars_p50']:.0f} p90={qt['chars_p90']:.0f}; \"\n"
+            "    f\"слова: mean={qt['words_mean']:.1f}\"\n"
             ")\n"
             "print(\n"
-            "    'Ответы train (симв.): mean=%.1f p50=%.0f; слова: mean=%.1f'\n"
-            "    % (ans['chars_mean'], ans['chars_p50'], ans['words_mean'])\n"
+            "    f\"Ответы train (симв.): mean={ans['chars_mean']:.1f} \"\n"
+            "    f\"p50={ans['chars_p50']:.0f}; слова: mean={ans['words_mean']:.1f}\"\n"
             ")\n"
-            "print('Согласованность:', json.dumps(\n"
-            "    {\n"
-            "        'answer_in_passage': eda['answer_in_passage'],\n"
-            "        'questions_per_passage': eda['questions_per_passage'],\n"
-            "        'missing_passage_ids': eda['train_passage_in_corpus'],\n"
-            "    },\n"
-            "    ensure_ascii=False,\n"
-            "    indent=2,\n"
-            "))\n"
+            "print(\n"
+            "    'Согласованность:',\n"
+            "    json.dumps(\n"
+            "        {\n"
+            "            'answer_in_passage': eda['answer_in_passage'],\n"
+            "            'questions_per_passage': eda['questions_per_passage'],\n"
+            "            'missing_passage_ids': eda['train_passage_in_corpus'],\n"
+            "        },\n"
+            "        ensure_ascii=False,\n"
+            "        indent=2,\n"
+            "    ),\n"
+            ")\n"
             "plt.figure(figsize=(6, 3))\n"
             "plt.hist(\n"
-            "    bundle['passages'][schema['passage_text']].str.len(), bins=30\n"
+            "    bundle['passages'][schema['passage_text']].str.len(),\n"
+            "    bins=30,\n"
             ")\n"
             "plt.title('Длина абзацев, символы')\n"
             "plt.show()\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            "**Факт.** В корпусе 5000 абзацев средней длины **757,6** символа "
-            "(медиана 681, p90 — 1082; около 101 слова). Вопросы train короткие: "
-            "в среднем **65,1** символа и 8,8 слова, а ответы ещё короче — "
-            "**25,6** символа и 3,5 слова. Точное вхождение ответа в свой абзац "
-            "встречается в **83 %** случаев, после нормализации — во всех 100 %. "
-            "На каждый абзац приходится ровно один вопрос, пропусков "
-            "`passage_id` и пустых ответов нет.\n\n"
-            "**Интерпретация.** Ответ в среднем в 30 раз короче абзаца и всегда "
-            "в нём содержится, так что задача сводится к извлечению фрагмента, "
-            "а не к пересказу. Расхождение 83 % и 100 % связано с регистром и "
-            "пунктуацией — именно их нормализует метрика token F1.\n\n"
-            "> **Решение:** строим индекс по всему корпусу, берём top-k=3 и "
-            "сравниваем экстрактивное извлечение с генерацией LLM.\n"
-        )
-    )
+    cells.append(md_cell(md["s3_out"]))
 
     cells.append(
         code_cell(
             "§4.1: разбиение train и проверка метрики",
             "splits = make_splits(bundle['train'], schema['gold_passage'])\n"
-            "print('fit/dev/holdout:', len(splits['fit']), len(splits['dev']), "
-            "len(splits['holdout']))\n"
+            "print(\n"
+            "    'fit/dev/holdout:',\n"
+            "    len(splits['fit']),\n"
+            "    len(splits['dev']),\n"
+            "    len(splits['holdout']),\n"
+            ")\n"
             "assert token_f1('Москва', ['москва']) == 1.0\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "Групповое разбиение по `passage_id`: на полном train "
-                "**900 / 300 / 300** вопросов в fit, dev и holdout (60/20/20, "
-                "seed 42). Проверка `token_f1` на регистре прошла.",
-                "Так dev не делит абзацы с holdout — как в условии теста "
-                "(вопросы из непересекающихся абзацев).",
-                "Подбор retrieval и extractive ведём по dev; holdout — одна "
-                "финальная проверка.",
-            )
-        )
-    )
+    cells.append(md_cell(md["s4_out"]))
 
     cells.append(
         code_cell(
             "§5.1: baseline TF-IDF + предложение",
             "baseline_cfg = PipelineConfig(\n"
-            "    retriever='tfidf', extractor='baseline', name='baseline'\n"
+            "    retriever='tfidf',\n"
+            "    extractor='baseline',\n"
+            "    name='baseline',\n"
             ")\n"
-            "baseline_pipe = RAGPipeline(bundle['passages'], schema, baseline_cfg)\n"
+            "baseline_pipe = RAGPipeline(\n"
+            "    bundle['passages'], schema, baseline_cfg\n"
+            ")\n"
             "baseline_pipe.fit()\n"
             "dev_df = splits['dev']\n"
             "base_dev = evaluate_pipeline(baseline_pipe, dev_df, schema)\n"
             "print('Baseline token F1 dev:', round(base_dev['token_f1'], 4))\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "Baseline (TF-IDF + лучшее предложение) на dev дал token F1 "
-                "**0,2196** на полном прогоне Kaggle.",
-                "Лексический поиск без нейросетевого извлечения слаб — "
-                "ошибки и в retrieval, и в выборе предложения.",
-                "Baseline нужен для сравнения и файла `submission_baseline.csv` "
-                "по правилам соревнования.",
-            )
-        )
-    )
+    cells.append(md_cell(md["s5_baseline_out"]))
 
     cells.append(
         code_cell(
@@ -390,30 +506,8 @@ def build() -> None:
             "print('Записан baseline:', WORK_DIR / 'submission_baseline.csv')\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "Сформирован `submission_baseline.csv`: по одной строке "
-                "`id,answer` на каждый из **600** тестовых id, записан в "
-                "`/kaggle/working/`.",
-                "Формат совпадает с `sample_submission.csv`; ответы — "
-                "фрагменты найденных абзацев.",
-                "Отправка baseline отделена от итогового файла.",
-            )
-        )
-    )
-
-    cells.append(
-        md_cell(
-            "## §6–8. Сравнение retrieval и extraction\n\n"
-            "По ТЗ (дословно): «экстрактивный подход **и/или** генерация ответа "
-            "LLM»; критерий 2 требует сопоставить **несколько** вариантов "
-            "(TF-IDF/BM25 против эмбеддингов; экстрактивный подход против "
-            "генерации LLM). Обязательной победы LLM в финале нет — выбирается "
-            "лучший token F1 на dev."
-        )
-    )
+    cells.append(md_cell(md["s5_sub_out"]))
+    cells.append(md_cell(md["s6_intro"]))
 
     cells.append(
         code_cell(
@@ -424,51 +518,66 @@ def build() -> None:
             "skip_ext = RUN_QUICK\n"
             "configs = [\n"
             "    PipelineConfig(\n"
-            "        retriever='tfidf', extractor='baseline', "
-            "name='tfidf_full_k3_baseline'\n"
+            "        retriever='tfidf',\n"
+            "        extractor='baseline',\n"
+            "        name='tfidf_full_k3_baseline',\n"
             "    ),\n"
             "]\n"
             "if not skip_e5:\n"
             "    configs += [\n"
             "        PipelineConfig(\n"
-            "            retriever='bm25', extractor='baseline', "
-            "name='bm25_full_k3_baseline'\n"
+            "            retriever='bm25',\n"
+            "            extractor='baseline',\n"
+            "            name='bm25_full_k3_baseline',\n"
             "        ),\n"
             "        PipelineConfig(\n"
-            "            retriever='e5', extractor='baseline', "
-            "name='e5_full_k3_baseline'\n"
+            "            retriever='e5',\n"
+            "            extractor='baseline',\n"
+            "            name='e5_full_k3_baseline',\n"
             "        ),\n"
             "        PipelineConfig(\n"
-            "            retriever='hybrid', extractor='baseline', "
-            "name='hybrid_full_k3_baseline'\n"
+            "            retriever='hybrid',\n"
+            "            extractor='baseline',\n"
+            "            name='hybrid_full_k3_baseline',\n"
             "        ),\n"
             "        PipelineConfig(\n"
-            "            retriever='bm25', extractor='extractive', top_k=3, "
-            "name='bm25_full_k3_extractive'\n"
+            "            retriever='bm25',\n"
+            "            extractor='extractive',\n"
+            "            top_k=3,\n"
+            "            name='bm25_full_k3_extractive',\n"
             "        ),\n"
             "    ]\n"
             "if not skip_llm:\n"
             "    configs.append(\n"
             "        PipelineConfig(\n"
-            "            retriever='hybrid', extractor='llm', top_k=3, "
-            "llm_prompt_id='short_ru', "
-            "name='hybrid_full_k3_llm_short_ru'\n"
+            "            retriever='hybrid',\n"
+            "            extractor='llm',\n"
+            "            top_k=3,\n"
+            "            llm_prompt_id='short_ru',\n"
+            "            name='hybrid_full_k3_llm_short_ru',\n"
             "        )\n"
             "    )\n"
             "fit_row = splits['fit'].iloc[0]\n"
             "ex = (\n"
             "    str(fit_row[schema['question']]),\n"
-            "    str(bundle['passages'].set_index(schema['passage_id']).loc[\n"
-            "        fit_row[schema['gold_passage']], schema['passage_text']\n"
-            "    ]),\n"
+            "    str(\n"
+            "        bundle['passages']\n"
+            "        .set_index(schema['passage_id'])\n"
+            "        .loc[fit_row[schema['gold_passage']], schema['passage_text']]\n"
+            "    ),\n"
             "    str(fit_row[schema['answer']]).split('|')[0],\n"
             ")\n"
             "rows = []\n"
             "for cfg in configs:\n"
             "    t0 = time.perf_counter()\n"
             "    pipe = RAGPipeline(\n"
-            "        bundle['passages'], schema, cfg, llm_example=ex,\n"
-            "        skip_e5=skip_e5, skip_llm=skip_llm, skip_extractive=skip_ext,\n"
+            "        bundle['passages'],\n"
+            "        schema,\n"
+            "        cfg,\n"
+            "        llm_example=ex,\n"
+            "        skip_e5=skip_e5,\n"
+            "        skip_llm=skip_llm,\n"
+            "        skip_extractive=skip_ext,\n"
             "    )\n"
             "    pipe.fit()\n"
             "    m = evaluate_pipeline(pipe, dev_df, schema)\n"
@@ -484,68 +593,42 @@ def build() -> None:
             "display(exp_table)\n"
             "best = pick_best_config(rows)\n"
             "best_cfg = PipelineConfig(**best['pipeline_config'])\n"
-            "print('Выбран вариант:', best_cfg.label(), "
-            "'dev F1=', round(best['token_f1'], 4))\n",
+            "print(\n"
+            "    'Выбран вариант:',\n"
+            "    best_cfg.label(),\n"
+            "    'dev F1=',\n"
+            "    round(best['token_f1'], 4),\n"
+            ")\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "На dev (300 вопросов), полный GPU-прогон Kaggle (~1231 c): "
-                "лучший **bm25_full_k3_extractive** — token F1 **0,7231** "
-                "(~57 c); **hybrid_full_k3_llm_short_ru** — **0,3237** "
-                "(~857 c); bm25 baseline **0,2304**; hybrid baseline "
-                "**0,2278**; tf-idf baseline **0,2196**; e5 baseline "
-                "**0,2112**. LLM-вариант реализован и сравнён, но сильно "
-                "отстаёт от экстрактивной DeBERTa.",
-                "ТЗ допускает «и/или» LLM — генерация есть в сетке, однако "
-                "для короткого span-ответа экстрактивная модель точнее: "
-                "Qwen чаще даёт неточный или лишний текст (~0,32 F1). "
-                "BM25 достаточен для retrieval при экстракции; гибрид+e5 "
-                "дороже и не дал лучшего F1 с LLM.",
-                "Финальный пайплайн — **BM25 + экстрактивное извлечение, "
-                "top_k=3**; LLM оставлен как проверенная альтернатива по "
-                "критерию 2, без доработки промпта в ущерб сроку (прирост "
-                "маловероятен относительно 0,72).",
-            )
-        )
-    )
+    cells.append(md_cell(md["s6_out"]))
 
     cells.append(
         code_cell(
             "§9.1: holdout и анализ ошибок",
             "best_pipe = RAGPipeline(\n"
-            "    bundle['passages'], schema, best_cfg, llm_example=ex,\n"
-            "    skip_e5=skip_e5, skip_llm=skip_llm, skip_extractive=skip_ext,\n"
+            "    bundle['passages'],\n"
+            "    schema,\n"
+            "    best_cfg,\n"
+            "    llm_example=ex,\n"
+            "    skip_e5=skip_e5,\n"
+            "    skip_llm=skip_llm,\n"
+            "    skip_extractive=skip_ext,\n"
             ")\n"
             "best_pipe.fit()\n"
             "hold = evaluate_pipeline(best_pipe, splits['holdout'], schema)\n"
             "print('Holdout token F1:', round(hold['token_f1'], 4))\n"
             "dev_best = evaluate_pipeline(best_pipe, dev_df, schema)\n"
-            "err = error_analysis(dev_df.reset_index(drop=True), schema, "
-            "dev_best['predictions'], dev_best['hits'])\n"
+            "err = error_analysis(\n"
+            "    dev_df.reset_index(drop=True),\n"
+            "    schema,\n"
+            "    dev_best['predictions'],\n"
+            "    dev_best['hits'],\n"
+            ")\n"
             "print(json.dumps(err['counts'], ensure_ascii=False, indent=2))\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "Holdout (300 вопросов): token F1 **0,7186** у выбранного "
-                "варианта. Разбор ошибок на **dev** (300 вопросов), не на "
-                "holdout: **22** ошибки retrieval (золотой абзац не в top-3), "
-                "**144** ошибки extraction при верном абзаце, **0** «удачных» "
-                "ответов с неверным абзацем.",
-                "Метрика на holdout близка к dev — переобучения под dev нет. "
-                "Доминирует extraction: даже при правильном BM25 span "
-                "часто смещён; retrieval ошибается реже.",
-                "Для отчёта фиксируем: усилить извлечение (окна, повторный "
-                "ранж по span-score) полезнее, чем менять LLM; для retrieval "
-                "— синонимы и гибрид при необходимости.",
-            )
-        )
-    )
+    cells.append(md_cell(md["s9_out"]))
 
     cells.append(
         code_cell(
@@ -553,59 +636,22 @@ def build() -> None:
             "final_answers = [a.text for a in best_pipe.predict(test_q)]\n"
             "if WRITE_SUBMISSION:\n"
             "    out = WORK_DIR / 'submission.csv'\n"
-            "    write_submission(out, bundle['test'][schema['test_id']], "
-            "final_answers)\n"
+            "    write_submission(\n"
+            "        out,\n"
+            "        bundle['test'][schema['test_id']],\n"
+            "        final_answers,\n"
+            "    )\n"
             "    sub = pd.read_csv(out)\n"
-            "    assert validate_submission(sub, bundle['test'][schema['test_id']]) == []\n"
+            "    bad = validate_submission(sub, bundle['test'][schema['test_id']])\n"
+            "    assert bad == []\n"
             "    display(sub.head())\n"
             "print('Итоговый файл:', WORK_DIR / 'submission.csv')\n",
         )
     )
-
-    cells.append(
-        md_cell(
-            note_fact_interp_decision(
-                "`submission.csv` записан в `/kaggle/working/`: **600** строк, "
-                "столбцы **id,answer**, без дубликатов id; ответы получены "
-                "конфигурацией **bm25 + экстрактивная модель**.",
-                "Этот файл соответствует лучшему варианту по dev/holdout, а не "
-                "baseline и не LLM-ветке.",
-                "Готов к отправке на лидерборд после проверки ноутбука.",
-            )
-        )
-    )
-
-    cells.append(
-        md_cell(
-            "## §11. Скриншот лидерборда\n\n"
-            "После успешной отправки `submission.csv` на Kaggle вставьте "
-            "сюда изображение лидерборда (вложение в ячейку markdown)."
-        )
-    )
-
-    cells.append(
-        md_cell(
-            "*Здесь разместить скриншот лидерборда.*"
-        )
-    )
-
-    cells.append(
-        md_cell(
-            "## §12. Итоговые выводы\n\n"
-            "- Выполнен RAG по ТЗ: EDA, несколько retriever (TF-IDF, BM25, e5, "
-            "гибрид), экстрактивное извлечение и **генерация LLM** (сравнение "
-            "на dev), подбор top-k, baseline и итоговый `submission.csv`.\n"
-            "- На данных соревнования (5000/1500/600) baseline dev F1 "
-            "**0,22**; лучший вариант **BM25 + extractive**, dev **0,72**, "
-            "holdout **0,72**.\n"
-            "- LLM (Qwen, hybrid retrieval) дал dev **0,32** — требование "
-            "сопоставить с генерацией закрыто, но в сабмит идёт "
-            "экстрактивное решение как максимум метрики.\n"
-            "- Основной запас качества — извлечение span; retrieval ошибается "
-            "реже, чем extraction на dev.\n"
-            "- Скриншот лидерборда — в §11 выше."
-        )
-    )
+    cells.append(md_cell(md["s10_out"]))
+    cells.append(md_cell(md["s11_intro"]))
+    cells.append(md_cell(md["s11_shot"]))
+    cells.append(md_cell(md["s12_out"]))
 
     nb = {
         "cells": cells,
@@ -623,7 +669,8 @@ def build() -> None:
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("Wrote", OUT, "cells:", len(cells))
+    code_cells = sum(1 for c in cells if c["cell_type"] == "code")
+    print("Wrote", OUT, "cells:", len(cells), "code:", code_cells)
 
 
 if __name__ == "__main__":

@@ -32,10 +32,12 @@ class BaseRetriever(ABC):
 
     @abstractmethod
     def fit(self, corpus: pd.DataFrame, text_col: str, id_col: str) -> None:
+        """Обучает поисковый индекс на корпусе (абстрактный метод)."""
         ...
 
     @abstractmethod
     def search(self, questions: Sequence[str], k: int) -> list[list[Hit]]:
+        """Возвращает top-k результатов поиска."""
         ...
 
 
@@ -43,12 +45,14 @@ class TfidfRetriever(BaseRetriever):
     """TF-IDF по униграммам и биграммам."""
 
     def __init__(self) -> None:
+        """Создаёт объект с пустым состоянием."""
         self._vectorizer: TfidfVectorizer | None = None
         self._matrix = None
         self._ids: list[str] = []
         self._texts: list[str] = []
 
     def fit(self, corpus: pd.DataFrame, text_col: str, id_col: str) -> None:
+        """Обучает компонент на данных."""
         self._ids = [str(x) for x in corpus[id_col]]
         self._texts = [str(x) for x in corpus[text_col]]
         normed = [normalize(t) for t in self._texts]
@@ -60,6 +64,7 @@ class TfidfRetriever(BaseRetriever):
         self._matrix = self._vectorizer.fit_transform(normed)
 
     def search(self, questions: Sequence[str], k: int) -> list[list[Hit]]:
+        """Возвращает top-k результатов поиска."""
         assert self._vectorizer is not None and self._matrix is not None
         q_norm = [normalize(q) for q in questions]
         q_mat = self._vectorizer.transform(q_norm)
@@ -85,6 +90,7 @@ class BM25Retriever(BaseRetriever):
     """BM25 на токенах после нормализации."""
 
     def __init__(self, k1: float = 1.2, b: float = 0.75) -> None:
+        """Создаёт объект с пустым состоянием."""
         self.k1 = k1
         self.b = b
         self._ids: list[str] = []
@@ -96,13 +102,17 @@ class BM25Retriever(BaseRetriever):
         self._tf: list[dict[str, int]] = []
 
     def fit(self, corpus: pd.DataFrame, text_col: str, id_col: str) -> None:
+        """Обучает компонент на данных."""
         self._ids = [str(x) for x in corpus[id_col]]
         self._texts = [str(x) for x in corpus[text_col]]
         self._doc_tokens = [
             normalize(t).split() for t in self._texts
         ]
         self._doc_len = np.array([len(t) for t in self._doc_tokens])
-        self._avgdl = float(self._doc_len.mean()) if len(self._doc_len) else 0.0
+        if len(self._doc_len):
+            self._avgdl = float(self._doc_len.mean())
+        else:
+            self._avgdl = 0.0
         df: dict[str, int] = {}
         self._tf = []
         for tokens in self._doc_tokens:
@@ -119,6 +129,7 @@ class BM25Retriever(BaseRetriever):
         }
 
     def _score_doc(self, query_tokens: list[str], doc_i: int) -> float:
+        """Оценивает документ по формуле BM25."""
         assert self._doc_len is not None
         score = 0.0
         tf_d = self._tf[doc_i]
@@ -135,6 +146,7 @@ class BM25Retriever(BaseRetriever):
         return score
 
     def search(self, questions: Sequence[str], k: int) -> list[list[Hit]]:
+        """Возвращает top-k результатов поиска."""
         out: list[list[Hit]] = []
         for q in questions:
             q_tokens = normalize(q).split()
@@ -160,12 +172,14 @@ class E5Retriever(BaseRetriever):
     """Плотный поиск intfloat/multilingual-e5-small."""
 
     def __init__(self) -> None:
+        """Создаёт объект с пустым состоянием."""
         self._model = None
         self._ids: list[str] = []
         self._texts: list[str] = []
         self._emb: np.ndarray | None = None
 
     def fit(self, corpus: pd.DataFrame, text_col: str, id_col: str) -> None:
+        """Обучает компонент на данных."""
         from sentence_transformers import SentenceTransformer
 
         self._ids = [str(x) for x in corpus[id_col]]
@@ -183,6 +197,7 @@ class E5Retriever(BaseRetriever):
         )
 
     def search(self, questions: Sequence[str], k: int) -> list[list[Hit]]:
+        """Возвращает top-k результатов поиска."""
         assert self._model is not None and self._emb is not None
         q_pref = [f"query: {q}" for q in questions]
         q_emb = self._model.encode(
@@ -245,14 +260,17 @@ class HybridRetriever(BaseRetriever):
         e5: E5Retriever | None = None,
         bm25: BM25Retriever | None = None,
     ) -> None:
+        """Создаёт гибридный retriever BM25 и e5."""
         self.bm25 = bm25 or BM25Retriever(k1=bm25_k1)
         self.e5 = e5 or E5Retriever()
 
     def fit(self, corpus: pd.DataFrame, text_col: str, id_col: str) -> None:
+        """Обучает компонент на данных."""
         self.bm25.fit(corpus, text_col, id_col)
         self.e5.fit(corpus, text_col, id_col)
 
     def search(self, questions: Sequence[str], k: int) -> list[list[Hit]]:
+        """Возвращает top-k результатов поиска."""
         bm_hits = self.bm25.search(questions, k=max(k, 10))
         e5_hits = self.e5.search(questions, k=max(k, 10))
         out: list[list[Hit]] = []
@@ -288,7 +306,8 @@ def best_sentence_baseline(question: str, passage: str) -> str:
     if len(parts) == 1:
         return parts[0]
     vec = TfidfVectorizer(token_pattern=r"(?u)\b\w+\b")
-    mat = vec.fit_transform([normalize(question)] + [normalize(p) for p in parts])
+    corpus = [normalize(question)] + [normalize(p) for p in parts]
+    mat = vec.fit_transform(corpus)
     sims = cosine_similarity(mat[0:1], mat[1:]).ravel()
     best_i = int(np.argmax(sims))
     return parts[best_i]

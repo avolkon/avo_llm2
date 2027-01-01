@@ -10,6 +10,7 @@ WORD_RE = re.compile(r"\w+", flags=re.UNICODE)
 
 
 def _words(text: str) -> list[str]:
+    """Возвращает список слов текста."""
     return WORD_RE.findall(str(text))
 
 

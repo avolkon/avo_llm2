@@ -24,6 +24,7 @@ class ExtractiveQA:
     """Экстрактивная модель timpal0l/mdeberta-v3-base-squad2."""
 
     def __init__(self) -> None:
+        """Создаёт объект с пустым состоянием."""
         self._tokenizer = None
         self._model = None
         self._device = torch.device(
@@ -31,6 +32,7 @@ class ExtractiveQA:
         )
 
     def load(self) -> None:
+        """Загружает модель в память."""
         from transformers import AutoModelForQuestionAnswering, AutoTokenizer
 
         if self._model is not None:
@@ -46,6 +48,7 @@ class ExtractiveQA:
         self._model.eval()
 
     def unload(self) -> None:
+        """Выгружает модель из памяти."""
         if self._model is not None:
             del self._model
             self._model = None
@@ -56,6 +59,7 @@ class ExtractiveQA:
             torch.cuda.empty_cache()
 
     def _answer_one(self, question: str, context: str) -> tuple[str, float]:
+        """Извлекает span-ответ для одной пары вопрос-абзац."""
         assert self._tokenizer is not None and self._model is not None
         enc = self._tokenizer(
             question,

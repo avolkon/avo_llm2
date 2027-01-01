@@ -11,6 +11,7 @@ from avo_llm2.metrics import normalize, parse_references
 
 
 def _char_word_stats(series: pd.Series) -> dict[str, float]:
+    """Считает длину текстов в символах и словах."""
     lengths_char = series.astype(str).str.len()
     lengths_word = series.astype(str).apply(lambda x: len(x.split()))
     return {
@@ -45,7 +46,8 @@ def analyze_data(
     }
     report["passage_lengths"] = _char_word_stats(passages[ptext])
     report["question_lengths_train"] = _char_word_stats(train[q_col])
-    report["question_lengths_test"] = _char_word_stats(test[schema["test_question"]])
+    test_qcol = test[schema["test_question"]]
+    report["question_lengths_test"] = _char_word_stats(test_qcol)
     report["answer_lengths"] = _char_word_stats(train[a_col])
 
     report["missing"] = {

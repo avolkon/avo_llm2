@@ -19,7 +19,11 @@ def _cell_python_source(cell: dict) -> str:
     lines = []
     for line in cell.get("source", []):
         stripped = line.strip()
-        if stripped.startswith("%") or stripped.startswith("!"):
+        if (
+            stripped.startswith("%pip")
+            or stripped.startswith("%%")
+            or stripped.startswith("!")
+        ):
             continue
         if stripped.startswith("# @title"):
             continue
@@ -72,15 +76,15 @@ def test_all_code_cells_parse_with_ast():
 
 def test_library_cell_has_dataclasses_and_classes():
     nb = _load_notebook()
-    big = ""
+    parts: list[str] = []
     for cell in nb["cells"]:
         if cell["cell_type"] != "code":
             continue
         src = _cell_python_source(cell)
-        if "@dataclass" in src and "class RAGPipeline" in src:
-            big = src
-            break
-    assert big, "Не найдена объединённая кодовая ячейка библиотеки"
+        if "@dataclass" in src or "class RAGPipeline" in src or "class Hit" in src:
+            parts.append(src)
+    big = "\n".join(parts)
+    assert big, "Не найден код библиотеки в ячейках ноутбука"
     assert big.count("@dataclass") >= 4
     assert "class Hit" in big
     assert "class PipelineConfig" in big
