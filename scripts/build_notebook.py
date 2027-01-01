@@ -12,12 +12,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "avo_llm2"
 OUT = ROOT / "notebooks" / "avo_llm2.ipynb"
-V8_HANDOFF = [
-    Path("/cursor/stores/bot/handoff/avo-llm2_v8_final.ipynb"),
+HANDOFF_NOTEBOOK = [
+    Path("/cursor/stores/bot/handoff/avo-llm2_v9_final.ipynb"),
     Path(
         "/cursor/stores/store-31d09400-fe3e-4758-b573-7357d1fcae1e"
-        "/handoff/avo-llm2_v8_final.ipynb"
+        "/handoff/avo-llm2_v9_final.ipynb"
     ),
+    Path("/cursor/stores/bot/handoff/avo-llm2_v8_final.ipynb"),
 ]
 
 MODULES_IN_ORDER = [
@@ -202,10 +203,12 @@ ATTACHMENT_LINK = re.compile(r"attachment:([^\s\)\]]+)")
 
 
 def load_v8_markdown() -> dict[str, dict]:
-    """Текст и вложения markdown-ячеек из эталона v8."""
-    path = next((p for p in V8_HANDOFF if p.is_file()), None)
+    """Текст и вложения markdown-ячеек из эталона v9."""
+    path = next((p for p in HANDOFF_NOTEBOOK if p.is_file()), None)
     if path is None:
-        raise FileNotFoundError("Не найден эталон avo-llm2_v8_final.ipynb в store")
+        raise FileNotFoundError(
+            "Не найден эталон avo-llm2_v9_final.ipynb в store"
+        )
     nb = json.loads(path.read_text(encoding="utf-8"))
     keys = [
         "title",
@@ -223,7 +226,7 @@ def load_v8_markdown() -> dict[str, dict]:
         "s11_shot",
         "s12_out",
     ]
-    indices = [0, 4, 6, 8, 10, 12, 14, 15, 17, 19, 21, 22, 23, 24]
+    indices = [0, 27, 29, 31, 33, 35, 37, 38, 40, 42, 44, 45, 46, 47]
     out: dict[str, dict] = {}
     for key, idx in zip(keys, indices):
         ref = nb["cells"][idx]
