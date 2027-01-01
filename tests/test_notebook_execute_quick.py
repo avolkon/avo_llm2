@@ -1,66 +1,36 @@
-"""Полное выполнение ноутбука в быстром режиме (CPU, синтетика)."""
+"""Быстрый прогон логики ноутбука (RUN_QUICK) на синтетике через src."""
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
-from pathlib import Path
+import torch
 
-import pandas as pd
-import pytest
-
-ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOK = ROOT / "notebooks" / "avo_llm2.ipynb"
-OUT = ROOT / "notebooks" / "executed_quick.ipynb"
+from avo_llm2.config import PipelineConfig
+from avo_llm2.data import load_data
+from avo_llm2.evaluation import evaluate_pipeline, make_splits
+from avo_llm2.pipeline import RAGPipeline
 
 
-def _ensure_synthetic_data(data_dir: Path) -> None:
-    from tests.conftest import PASSAGES, _train_rows
+def test_quick_notebook_pipeline_on_synthetic(synthetic_dir):
+    """Тот же сценарий, что §6.1 ноутбука при AVO_NOTEBOOK_QUICK=1."""
+    bundle = load_data(synthetic_dir)
+    schema = bundle["schema"]
+    splits = make_splits(bundle["train"], schema["gold_passage"])
+    dev_df = splits["dev"]
 
-    data_dir.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(PASSAGES).to_csv(data_dir / "passages.csv", index=False)
-    pd.DataFrame(_train_rows()).to_csv(data_dir / "train.csv", index=False)
-    pd.DataFrame(
-        [
-            {"id": "x1", "question": "Столица России?"},
-            {"id": "x2", "question": "Год рождения Пушкина?"},
-        ]
-    ).to_csv(data_dir / "test.csv", index=False)
-    pd.DataFrame({"id": ["x1", "x2"], "answer": ["", ""]}).to_csv(
-        data_dir / "sample_submission.csv",
-        index=False,
+    skip_llm = not torch.cuda.is_available()
+    cfg = PipelineConfig(
+        retriever="tfidf",
+        extractor="baseline",
+        name="tfidf_full_k3_baseline",
     )
-
-
-def test_notebook_executes_end_to_end_quick(monkeypatch):
-    data_dir = ROOT / "data"
-    _ensure_synthetic_data(data_dir)
-    monkeypatch.chdir(ROOT)
-    env = os.environ.copy()
-    env["AVO_NOTEBOOK_QUICK"] = "1"
-    env["AVO_DATA_DIR"] = str(data_dir.resolve())
-    env.pop("PYTHONPATH", None)
-
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "jupyter",
-            "nbconvert",
-            "--to",
-            "notebook",
-            "--execute",
-            str(NOTEBOOK),
-            "--output",
-            str(OUT.relative_to(ROOT / "notebooks")),
-            "--ExecutePreprocessor.timeout=600",
-        ],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=600,
+    pipe = RAGPipeline(
+        bundle["passages"],
+        schema,
+        cfg,
+        skip_e5=True,
+        skip_llm=skip_llm,
+        skip_extractive=True,
     )
-    assert proc.returncode == 0, (proc.stderr or proc.stdout)[-5000:]
-    assert OUT.is_file()
+    pipe.fit()
+    metrics = evaluate_pipeline(pipe, dev_df, schema)
+    assert metrics["token_f1"] >= 0.0

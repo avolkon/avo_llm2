@@ -426,11 +426,7 @@ def build() -> None:
         code_cell(
             "§2.1: загрузка и проверка CSV",
             "SHA256_REQUIRED = False\n"
-            "_data_override = os.environ.get('AVO_DATA_DIR')\n"
-            "bundle = load_data(\n"
-            "    Path(_data_override) if _data_override else None,\n"
-            "    sha256_required=SHA256_REQUIRED,\n"
-            ")\n"
+            "bundle = load_data(sha256_required=SHA256_REQUIRED)\n"
             "schema = bundle['schema']\n"
             "print('Источник:', bundle['source'])\n"
             "print('Каталог данных:', bundle['data_dir'])\n"
