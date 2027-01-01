@@ -198,7 +198,11 @@ def apply_config_names(library_code: str, config_source: str) -> str:
     return library_code
 
 
-def load_v8_markdown() -> dict[str, str]:
+ATTACHMENT_LINK = re.compile(r"attachment:([^\s\)\]]+)")
+
+
+def load_v8_markdown() -> dict[str, dict]:
+    """Текст и вложения markdown-ячеек из эталона v8."""
     path = next((p for p in V8_HANDOFF if p.is_file()), None)
     if path is None:
         raise FileNotFoundError("Не найден эталон avo-llm2_v8_final.ipynb в store")
@@ -220,10 +224,31 @@ def load_v8_markdown() -> dict[str, str]:
         "s12_out",
     ]
     indices = [0, 4, 6, 8, 10, 12, 14, 15, 17, 19, 21, 22, 23, 24]
-    return {
-        key: "".join(nb["cells"][idx]["source"])
-        for key, idx in zip(keys, indices)
-    }
+    out: dict[str, dict] = {}
+    for key, idx in zip(keys, indices):
+        ref = nb["cells"][idx]
+        out[key] = {
+            "source": "".join(ref.get("source", [])),
+            "attachments": dict(ref.get("attachments") or {}),
+        }
+    return out
+
+
+def validate_md_attachments(cells: list[dict]) -> None:
+    """Проверить, что каждая ссылка attachment:… имеет вложение в ячейке."""
+    for index, cell in enumerate(cells):
+        if cell.get("cell_type") != "markdown":
+            continue
+        src = cell.get("source", "")
+        text = "".join(src) if isinstance(src, list) else src
+        attachments = cell.get("attachments") or {}
+        for match in ATTACHMENT_LINK.finditer(text):
+            name = match.group(1)
+            if name not in attachments:
+                raise ValueError(
+                    f"markdown-ячейка {index}: нет вложения {name!r} "
+                    f"(ссылка {match.group(0)!r})"
+                )
 
 
 def code_cell(title: str, source: str) -> dict:
@@ -237,10 +262,18 @@ def code_cell(title: str, source: str) -> dict:
     }
 
 
-def md_cell(text: str) -> dict:
+def md_cell(text: str, attachments: dict | None = None) -> dict:
     if not text.endswith("\n"):
         text += "\n"
-    return {"cell_type": "markdown", "metadata": {}, "source": [text]}
+    cell: dict = {"cell_type": "markdown", "metadata": {}, "source": [text]}
+    if attachments:
+        cell["attachments"] = attachments
+    return cell
+
+
+def md_from_handoff(entry: dict) -> dict:
+    """Markdown-ячейка из эталона (текст и вложения)."""
+    return md_cell(entry["source"], entry.get("attachments") or None)
 
 
 def imports_cell_source() -> str:
@@ -351,7 +384,7 @@ def build() -> None:
     md = load_v8_markdown()
     cells: list[dict] = []
 
-    cells.append(md_cell(md["title"]))
+    cells.append(md_from_handoff(md["title"]))
     cells.append(
         code_cell(
             "§1.0: установка зависимостей",
@@ -369,7 +402,7 @@ def build() -> None:
     cells.append(code_cell("§1.1: импорты, seed и тихие логи", imports_cell_source()))
     cells.extend(build_library_cells())
 
-    cells.append(md_cell(md["s2_intro"]))
+    cells.append(md_from_handoff(md["s2_intro"]))
     cells.append(
         code_cell(
             "§2.1: загрузка и проверка CSV",
@@ -401,7 +434,7 @@ def build() -> None:
             ")\n",
         )
     )
-    cells.append(md_cell(md["s2_out"]))
+    cells.append(md_from_handoff(md["s2_out"]))
 
     cells.append(
         code_cell(
@@ -448,7 +481,7 @@ def build() -> None:
             "plt.show()\n",
         )
     )
-    cells.append(md_cell(md["s3_out"]))
+    cells.append(md_from_handoff(md["s3_out"]))
 
     cells.append(
         code_cell(
@@ -463,7 +496,7 @@ def build() -> None:
             "assert token_f1('Москва', ['москва']) == 1.0\n",
         )
     )
-    cells.append(md_cell(md["s4_out"]))
+    cells.append(md_from_handoff(md["s4_out"]))
 
     cells.append(
         code_cell(
@@ -482,7 +515,7 @@ def build() -> None:
             "print('Baseline token F1 dev:', round(base_dev['token_f1'], 4))\n",
         )
     )
-    cells.append(md_cell(md["s5_baseline_out"]))
+    cells.append(md_from_handoff(md["s5_baseline_out"]))
 
     cells.append(
         code_cell(
@@ -506,8 +539,8 @@ def build() -> None:
             "print('Записан baseline:', WORK_DIR / 'submission_baseline.csv')\n",
         )
     )
-    cells.append(md_cell(md["s5_sub_out"]))
-    cells.append(md_cell(md["s6_intro"]))
+    cells.append(md_from_handoff(md["s5_sub_out"]))
+    cells.append(md_from_handoff(md["s6_intro"]))
 
     cells.append(
         code_cell(
@@ -601,7 +634,7 @@ def build() -> None:
             ")\n",
         )
     )
-    cells.append(md_cell(md["s6_out"]))
+    cells.append(md_from_handoff(md["s6_out"]))
 
     cells.append(
         code_cell(
@@ -628,7 +661,7 @@ def build() -> None:
             "print(json.dumps(err['counts'], ensure_ascii=False, indent=2))\n",
         )
     )
-    cells.append(md_cell(md["s9_out"]))
+    cells.append(md_from_handoff(md["s9_out"]))
 
     cells.append(
         code_cell(
@@ -648,10 +681,10 @@ def build() -> None:
             "print('Итоговый файл:', WORK_DIR / 'submission.csv')\n",
         )
     )
-    cells.append(md_cell(md["s10_out"]))
-    cells.append(md_cell(md["s11_intro"]))
-    cells.append(md_cell(md["s11_shot"]))
-    cells.append(md_cell(md["s12_out"]))
+    cells.append(md_from_handoff(md["s10_out"]))
+    cells.append(md_from_handoff(md["s11_intro"]))
+    cells.append(md_from_handoff(md["s11_shot"]))
+    cells.append(md_from_handoff(md["s12_out"]))
 
     nb = {
         "cells": cells,
@@ -666,6 +699,8 @@ def build() -> None:
         "nbformat": 4,
         "nbformat_minor": 5,
     }
+
+    validate_md_attachments(cells)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")

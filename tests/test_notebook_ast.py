@@ -74,6 +74,21 @@ def test_all_code_cells_parse_with_ast():
                 )
 
 
+def test_leaderboard_markdown_has_png_attachment():
+    nb = _load_notebook()
+    cells_with_shot = []
+    for cell in nb["cells"]:
+        if cell.get("cell_type") != "markdown":
+            continue
+        src = "".join(cell.get("source", []))
+        if "attachment:leaderboard.png" in src:
+            cells_with_shot.append(cell)
+    assert len(cells_with_shot) == 1
+    shot = cells_with_shot[0]
+    assert "leaderboard.png" in shot.get("attachments", {})
+    assert "image/png" in shot["attachments"]["leaderboard.png"]
+
+
 def test_library_cell_has_dataclasses_and_classes():
     nb = _load_notebook()
     parts: list[str] = []
