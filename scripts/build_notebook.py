@@ -102,8 +102,21 @@ def _is_module_docstring(node: ast.stmt) -> bool:
     return isinstance(val, ast.Str)  # type: ignore[attr-defined]
 
 
+_NOTEBOOK_DROP_FUNCS = frozenset({
+    "save_json",
+    "copy_metric_for_tests",
+    "set_seed",
+    "subsample_df",
+    "run_experiment_grid",
+    "_kaggle_credentials_present",
+    "download_via_kaggle_api",
+    "aggregate_chunk_scores",
+})
+_NOTEBOOK_DROP_CLASSES = frozenset({"RunConfig"})
+
+
 def strip_for_notebook(source: str) -> str:
-    """Убрать импорты, SEED и save_json для автономного ноутбука."""
+    """Убрать импорты, SEED и код, не нужный в ноутбуке."""
     lines = source.splitlines(keepends=True)
     tree = ast.parse(source)
     drop: set[int] = set()
@@ -125,12 +138,18 @@ def strip_for_notebook(source: str) -> str:
             if "SEED" in names:
                 end = node.end_lineno or node.lineno
                 drop.update(range(node.lineno, end + 1))
-        elif isinstance(node, ast.FunctionDef) and node.name == "save_json":
+        elif isinstance(node, ast.FunctionDef) and node.name in _NOTEBOOK_DROP_FUNCS:
+            start = node.lineno
+            if node.decorator_list:
+                start = min(d.lineno for d in node.decorator_list)
             end = node.end_lineno or node.lineno
-            drop.update(range(node.lineno, end + 1))
-        elif isinstance(node, ast.FunctionDef) and node.name == "copy_metric_for_tests":
+            drop.update(range(start, end + 1))
+        elif isinstance(node, ast.ClassDef) and node.name in _NOTEBOOK_DROP_CLASSES:
+            start = node.lineno
+            if node.decorator_list:
+                start = min(d.lineno for d in node.decorator_list)
             end = node.end_lineno or node.lineno
-            drop.update(range(node.lineno, end + 1))
+            drop.update(range(start, end + 1))
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -288,15 +307,13 @@ def imports_cell_source() -> str:
         "import random\n"
         "import re\n"
         "import string\n"
-        "import subprocess\n"
         "import time\n"
         "import warnings\n"
-        "import zipfile\n"
         "from abc import ABC, abstractmethod\n"
         "from collections import Counter\n"
-        "from dataclasses import asdict, dataclass, field\n"
+        "from dataclasses import asdict, dataclass\n"
         "from pathlib import Path\n"
-        "from typing import Any, Callable, Iterable, Sequence\n\n"
+        "from typing import Any, Iterable, Sequence\n\n"
         "from IPython.display import display\n\n"
         "os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')\n"
         "os.environ.setdefault('TQDM_DISABLE', '1')\n"
@@ -392,8 +409,7 @@ def build() -> None:
         code_cell(
             "§1.0: установка зависимостей",
             "%pip install -q pandas numpy scipy scikit-learn matplotlib torch "
-            "transformers accelerate sentence-transformers sentencepiece "
-            "kaggle\n",
+            "transformers accelerate sentence-transformers sentencepiece\n",
         )
     )
     cells.append(
@@ -410,23 +426,11 @@ def build() -> None:
         code_cell(
             "§2.1: загрузка и проверка CSV",
             "SHA256_REQUIRED = False\n"
-            "LOCAL_DATA = Path.cwd() / 'data'\n"
-            "if not LOCAL_DATA.is_dir():\n"
-            "    alt = Path.cwd().parent / 'data'\n"
-            "    if alt.is_dir():\n"
-            "        LOCAL_DATA = alt\n"
-            "try:\n"
-            "    bundle = load_data(\n"
-            "        LOCAL_DATA,\n"
-            "        allow_download=False,\n"
-            "        sha256_required=SHA256_REQUIRED,\n"
-            "    )\n"
-            "except FileNotFoundError:\n"
-            "    bundle = load_data(\n"
-            "        LOCAL_DATA,\n"
-            "        allow_download=True,\n"
-            "        sha256_required=SHA256_REQUIRED,\n"
-            "    )\n"
+            "_data_override = os.environ.get('AVO_DATA_DIR')\n"
+            "bundle = load_data(\n"
+            "    Path(_data_override) if _data_override else None,\n"
+            "    sha256_required=SHA256_REQUIRED,\n"
+            ")\n"
             "schema = bundle['schema']\n"
             "print('Источник:', bundle['source'])\n"
             "print('Каталог данных:', bundle['data_dir'])\n"

@@ -70,22 +70,3 @@ def split_passages(
             start += step
             idx += 1
     return pd.DataFrame(rows)
-
-
-def aggregate_chunk_scores(
-    hits: list[list[tuple[str, str, float]]],
-) -> list[list[tuple[str, str, float]]]:
-    """
-    Агрегация оценок окон: для каждого passage_id берётся максимум.
-    hits: список вопросов; элемент — (passage_id, text, score).
-    """
-    aggregated: list[list[tuple[str, str, float]]] = []
-    for question_hits in hits:
-        best: dict[str, tuple[str, float]] = {}
-        for pid, text, score in question_hits:
-            if pid not in best or score > best[pid][1]:
-                best[pid] = (text, score)
-        merged = [(pid, text, sc) for pid, (text, sc) in best.items()]
-        merged.sort(key=lambda x: (-x[2], x[0]))
-        aggregated.append(merged)
-    return aggregated

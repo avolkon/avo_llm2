@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
-import subprocess
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -157,71 +154,30 @@ def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
     return None
 
 
-def _kaggle_credentials_present() -> bool:
-    """Проверяет, задан ли токен Kaggle в окружении."""
-    if os.environ.get(config.KAGGLE_TOKEN_NAME):
-        return True
-    if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
-        return True
-    if Path.home().joinpath(".kaggle", "kaggle.json").is_file():
-        return True
-    return False
-
-
-def download_via_kaggle_api(target_dir: Path) -> Path:
-    """Запасная загрузка через Kaggle API."""
-    if not _kaggle_credentials_present():
-        raise RuntimeError(
-            "Нет данных и нет учётных данных Kaggle. "
-            f"Подключите датасет на Kaggle или задайте "
-            f"{config.KAGGLE_TOKEN_NAME} / KAGGLE_USERNAME+KAGGLE_KEY."
-        )
-    target_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        "kaggle",
-        "competitions",
-        "download",
-        "-c",
-        config.KAGGLE_COMPETITION,
-        "-p",
-        str(target_dir),
-    ]
-    subprocess.run(cmd, check=True, timeout=600)
-    zip_path = target_dir / f"{config.KAGGLE_COMPETITION}.zip"
-    if zip_path.is_file():
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(target_dir)
-        zip_path.unlink(missing_ok=True)
-    if not all((target_dir / f).is_file() for f in REQUIRED_FILES):
-        raise RuntimeError("Kaggle API не скачал все обязательные CSV.")
-    return target_dir
-
-
 def resolve_data_dir(
     local_dir: Path | None = None,
-    allow_download: bool = True,
 ) -> tuple[Path, str]:
-    """Выбор каталога данных и источника."""
+    """Выбор каталога данных: Kaggle input или явный локальный путь (тесты)."""
     kaggle_dir = _find_kaggle_data_dir()
     if kaggle_dir is not None:
         return kaggle_dir, "kaggle_input"
     if local_dir is not None:
         local_dir = Path(local_dir)
-        if _path_is_readable_dir(local_dir) and all(
-            (local_dir / f).is_file() for f in REQUIRED_FILES
-        ):
+        if not _path_is_readable_dir(local_dir):
+            pass
+        elif _dir_has_required_csv(local_dir):
             return local_dir, "local"
-    if allow_download:
-        cache = Path(local_dir or "data")
-        if all((cache / f).is_file() for f in REQUIRED_FILES):
-            return cache, "local"
-        return download_via_kaggle_api(cache), "kaggle_api"
-    missing = [
-        f for f in REQUIRED_FILES if not (Path(local_dir) / f).is_file()
-    ]
-    raise FileNotFoundError(
-        "Не найдены файлы данных: " + ", ".join(missing)
+    missing = list(REQUIRED_FILES)
+    if local_dir is not None and _path_is_readable_dir(local_dir):
+        missing = [
+            f for f in REQUIRED_FILES if not (local_dir / f).is_file()
+        ]
+    msg = (
+        "Не найдены данные соревнования в /kaggle/input. "
+        f"Подключите датасет {config.KAGGLE_COMPETITION}. "
+        "Отсутствуют файлы: " + ", ".join(missing)
     )
+    raise FileNotFoundError(msg)
 
 
 def verify_sha256(data_dir: Path, required: bool = False) -> dict[str, str]:
@@ -248,12 +204,11 @@ def verify_sha256(data_dir: Path, required: bool = False) -> dict[str, str]:
 
 def load_data(
     data_dir: Path | str | None = None,
-    allow_download: bool = True,
     sha256_required: bool = False,
 ) -> dict[str, Any]:
     """Загрузка таблиц и метаданных."""
-    local = Path(data_dir) if data_dir else Path("data")
-    resolved, source = resolve_data_dir(local, allow_download=allow_download)
+    local = Path(data_dir) if data_dir is not None else None
+    resolved, source = resolve_data_dir(local)
     if source == "kaggle_input":
         print(f"Каталог данных Kaggle: {resolved}")
     hashes = verify_sha256(resolved, required=sha256_required)

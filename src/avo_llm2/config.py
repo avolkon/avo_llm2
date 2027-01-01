@@ -10,14 +10,6 @@ from typing import Any
 KAGGLE_INPUT_DIR = Path("/kaggle/input")
 KAGGLE_COMPETITION = "mephi-llm-rag-sberquad"
 
-# === МЕСТО ПОД ТОКЕН KAGGLE (запасная загрузка через Kaggle API) ===
-# Пока пусто: токен будет предоставлен позднее.
-# Значение токена сюда не вписывать. Поместить токен в переменную
-# окружения или в секреты Kaggle/Colab под именем из KAGGLE_TOKEN_NAME.
-KAGGLE_TOKEN_SLOT = ""
-KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
-# ====================================================================
-
 SEED = 42
 
 # Ревизии моделей (S7).
@@ -31,35 +23,16 @@ LLM_REVISION = "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
 # Контрольные суммы заполняются после первого получения реальных данных.
 DATA_SHA256: dict[str, str] = {}
 
-# Имена столбцов по умолчанию; уточняются при загрузке (В3).
-PASSAGE_ID_COL = "passage_id"
-PASSAGE_TEXT_COL = "text"
-TRAIN_ID_COL = "id"
-QUESTION_COL = "question"
-ANSWER_COL = "answer"
-TEST_ID_COL = "id"
-
 SPLIT_FIT = 0.6
 SPLIT_DEV = 0.2
-SPLIT_HOLDOUT = 0.2
 
-CHUNK_WORDS = 150
-CHUNK_OVERLAP = 30
-
-BM25_K1_CANDIDATES = (1.2, 1.5)
-BM25_B = 0.75
 RRF_K = 60
 
-TOP_K_CANDIDATES = (1, 3, 5)
 DEFAULT_TOP_K = 3
 RETRIEVAL_EVAL_K = 10
 
 LLM_MAX_NEW_TOKENS = 32
 F1_TIE_THRESHOLD = 0.005
-
-# Подвыборка dev для тяжёлых моделей [проектное решение].
-DEV_SUBSAMPLE_N = 100
-
 
 @dataclass
 class PipelineConfig:

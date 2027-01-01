@@ -8,13 +8,13 @@ from avo_llm2.submission import validate_submission, write_submission
 
 
 def test_load_synthetic(synthetic_dir):
-    bundle = load_data(synthetic_dir, allow_download=False)
+    bundle = load_data(synthetic_dir)
     assert len(bundle["passages"]) == 6
     assert bundle["schema"]["passage_id"] == "passage_id"
 
 
 def test_splits_no_overlap(synthetic_dir):
-    data = load_data(synthetic_dir, allow_download=False)
+    data = load_data(synthetic_dir)
     splits = make_splits(data["train"], data["schema"]["gold_passage"])
     fit_p = set(splits["fit_passage_ids"])
     dev_p = set(splits["dev_passage_ids"])
@@ -23,7 +23,7 @@ def test_splits_no_overlap(synthetic_dir):
 
 def test_baseline_pipeline(synthetic_dir):
     set_seed(42)
-    data = load_data(synthetic_dir, allow_download=False)
+    data = load_data(synthetic_dir)
     cfg = PipelineConfig(retriever="tfidf", extractor="baseline", top_k=1)
     pipe = RAGPipeline(data["passages"], data["schema"], cfg, skip_e5=True)
     pipe.fit()
@@ -34,7 +34,7 @@ def test_baseline_pipeline(synthetic_dir):
 
 
 def test_submission_format(synthetic_dir, tmp_path):
-    data = load_data(synthetic_dir, allow_download=False)
+    data = load_data(synthetic_dir)
     path = tmp_path / "submission.csv"
     write_submission(
         path,

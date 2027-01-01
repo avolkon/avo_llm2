@@ -39,6 +39,7 @@ def test_notebook_executes_end_to_end_quick(monkeypatch):
     monkeypatch.chdir(ROOT)
     env = os.environ.copy()
     env["AVO_NOTEBOOK_QUICK"] = "1"
+    env["AVO_DATA_DIR"] = str(data_dir.resolve())
     env.pop("PYTHONPATH", None)
 
     proc = subprocess.run(

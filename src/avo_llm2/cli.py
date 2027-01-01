@@ -11,6 +11,8 @@ import pandas as pd
 
 from avo_llm2 import config
 from avo_llm2.config import PipelineConfig, RunConfig
+
+DEV_SUBSAMPLE_N = 100
 from avo_llm2.data import load_data
 from avo_llm2.eda import analyze_data
 from avo_llm2.evaluation import (
@@ -130,10 +132,8 @@ def run_full(run: RunConfig) -> dict:
     """Полный прогон разработки."""
     set_seed(config.SEED)
     t0 = time.perf_counter()
-    allow_dl = not run.quick
     data = load_data(
         run.data_dir,
-        allow_download=allow_dl,
         sha256_required=run.sha256_required,
     )
     schema = data["schema"]
@@ -148,7 +148,7 @@ def run_full(run: RunConfig) -> dict:
 
     dev_df = splits["dev"]
     subsample_n = run.dev_subsample or (
-        config.DEV_SUBSAMPLE_N if not run.quick else None
+        DEV_SUBSAMPLE_N if not run.quick else None
     )
     if subsample_n and len(dev_df) > subsample_n:
         dev_eval = subsample_df(dev_df, subsample_n, config.SEED)
