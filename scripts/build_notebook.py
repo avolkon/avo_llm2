@@ -13,8 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "avo_llm2"
 OUT = ROOT / "notebooks" / "avo_llm2.ipynb"
 HANDOFF_NOTEBOOK = [
-    Path("/cursor/stores/bot/handoff/avo-llm2_v10_final.ipynb"),
-    Path("/cursor/stores/bot/handoff/avo-llm2_v9_final.ipynb"),
+    Path("/cursor/stores/bot/handoff/avo-llm2_final.ipynb"),
+    Path(
+        "/cursor/stores/store-31d09400-fe3e-4758-b573-7357d1fcae1e"
+        "/handoff/avo-llm2_final.ipynb"
+    ),
 ]
 
 MODULES_IN_ORDER = [
@@ -219,16 +222,17 @@ ATTACHMENT_LINK = re.compile(r"attachment:([^\s\)\]]+)")
 
 
 def load_handoff_markdown() -> dict[str, dict]:
-    """Текст и вложения markdown-ячеек из эталона v10."""
+    """Текст и вложения markdown-ячеек из финального Kaggle-ноутбука."""
     path = next((p for p in HANDOFF_NOTEBOOK if p.is_file()), None)
     if path is None:
         raise FileNotFoundError(
-            "Не найден эталон avo-llm2_v10_final.ipynb в store"
+            "Не найден эталон avo-llm2_final.ipynb в store"
         )
     nb = json.loads(path.read_text(encoding="utf-8"))
     keys = [
         "title",
         "pip_note",
+        "s1_intro",
         "s2_intro",
         "s2_out",
         "s3_out",
@@ -236,14 +240,37 @@ def load_handoff_markdown() -> dict[str, dict]:
         "s5_baseline_out",
         "s5_sub_out",
         "s6_intro",
+        "s6_1_out",
+        "s6_2_out",
+        "s6_3_out",
         "s6_out",
         "s9_out",
         "s10_out",
-        "s12_out",
         "s11_intro",
         "s11_shot",
+        "s12_out",
     ]
-    indices = [0, 2, 26, 28, 30, 32, 34, 36, 37, 39, 41, 43, 46, 44, 45]
+    indices = [
+        0,
+        2,
+        4,
+        26,
+        28,
+        30,
+        32,
+        34,
+        36,
+        37,
+        39,
+        41,
+        43,
+        45,
+        47,
+        49,
+        50,
+        51,
+        52,
+    ]
     out: dict[str, dict] = {}
     for key, idx in zip(keys, indices):
         ref = nb["cells"][idx]
@@ -364,16 +391,10 @@ def imports_cell_source() -> str:
     )
 
 
-def build_library_cells() -> list[dict]:
+def build_library_cells(s1_intro: dict) -> list[dict]:
     config_raw = (SRC / "config.py").read_text(encoding="utf-8")
     cells: list[dict] = []
-    cells.append(
-        md_cell(
-            "## §1. Вспомогательный код\n\n"
-            "Функции метрик, данных, поиска и извлечения; "
-            "вызываются в следующих разделах."
-        )
-    )
+    cells.append(md_from_handoff(s1_intro))
     part_counter: dict[str, int] = {}
     for mod_name in MODULES_IN_ORDER:
         raw = (SRC / mod_name).read_text(encoding="utf-8")
@@ -389,10 +410,6 @@ def build_library_cells() -> list[dict]:
                 "# WRITE_SUBMISSION — флаг записи файлов ответа\n" + ch
                 for ch in chunks
             ]
-        intro_key = mod_name.replace(".py", "")
-        intro = LIBRARY_INTROS.get(intro_key, "")
-        if intro:
-            cells.append(md_cell(intro))
         base_title = LIBRARY_TITLES.get(mod_name, f"§1: {mod_name}")
         for idx, chunk in enumerate(chunks):
             part_counter[mod_name] = idx + 1
@@ -426,7 +443,7 @@ def build() -> None:
     )
     cells.append(md_from_handoff(md["pip_note"]))
     cells.append(code_cell("§1.1: импорты, seed и тихие логи", imports_cell_source()))
-    cells.extend(build_library_cells())
+    cells.extend(build_library_cells(md["s1_intro"]))
 
     cells.append(md_from_handoff(md["s2_intro"]))
     cells.append(
@@ -550,11 +567,7 @@ def build() -> None:
         )
     )
     cells.append(md_from_handoff(md["s5_sub_out"]))
-    s6_intro = md["s6_intro"]["source"].replace(
-        "## §6–8. Сравнение поиска абзацев и получения ответа",
-        "## §6. Подбор поиска, числа абзацев и запроса",
-    )
-    cells.append(md_cell(s6_intro))
+    cells.append(md_from_handoff(md["s6_intro"]))
 
     run_one = (
         "dev_df = splits['dev']\n"
@@ -614,12 +627,7 @@ def build() -> None:
             ")\n",
         )
     )
-    cells.append(
-        md_after_run(
-            "сравнение четырёх способов поиска при baseline-извлечении "
-            "(таблица F1 и времени)."
-        )
-    )
+    cells.append(md_from_handoff(md["s6_1_out"]))
 
     cells.append(
         code_cell(
@@ -643,11 +651,7 @@ def build() -> None:
             ")\n",
         )
     )
-    cells.append(
-        md_after_run(
-            "подбор top-k ∈ {1, 3, 5} для экстрактивной модели на лучшем поиске."
-        )
-    )
+    cells.append(md_from_handoff(md["s6_2_out"]))
 
     cells.append(
         code_cell(
@@ -670,11 +674,7 @@ def build() -> None:
             "    print('CUDA недоступна; LLM не запускаем.')\n",
         )
     )
-    cells.append(
-        md_after_run(
-            "сравнение двух промптов LLM при фиксированном top-k."
-        )
-    )
+    cells.append(md_from_handoff(md["s6_3_out"]))
 
     cells.append(
         code_cell(
@@ -727,13 +727,7 @@ def build() -> None:
             ")\n",
         )
     )
-    cells.append(
-        md_after_run(
-            "сверить формулировки и числа с выводами §6.1–§6.4 "
-            "(таблица, график, выбор варианта).",
-            md["s6_out"]["source"],
-        )
-    )
+    cells.append(md_from_handoff(md["s6_out"]))
 
     cells.append(
         code_cell(
@@ -757,12 +751,7 @@ def build() -> None:
             "print(json.dumps(err['counts'], ensure_ascii=False, indent=2))\n",
         )
     )
-    cells.append(
-        md_after_run(
-            "сверить holdout и разбор ошибок с выводом §9.1.",
-            md["s9_out"]["source"],
-        )
-    )
+    cells.append(md_from_handoff(md["s9_out"]))
 
     cells.append(
         code_cell(
@@ -782,20 +771,10 @@ def build() -> None:
             "print('Итоговый файл:', WORK_DIR / 'submission.csv')\n",
         )
     )
-    cells.append(
-        md_after_run(
-            "сверить описание submission.csv с выводом §10.1.",
-            md["s10_out"]["source"],
-        )
-    )
+    cells.append(md_from_handoff(md["s10_out"]))
     cells.append(md_from_handoff(md["s11_intro"]))
     cells.append(md_from_handoff(md["s11_shot"]))
-    cells.append(
-        md_after_run(
-            "сверить итоговые выводы и ответ на исследовательский вопрос.",
-            md["s12_out"]["source"],
-        )
-    )
+    cells.append(md_from_handoff(md["s12_out"]))
 
     nb = {
         "cells": cells,
