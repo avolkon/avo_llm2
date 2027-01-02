@@ -336,8 +336,14 @@ def imports_cell_source() -> str:
         "    AutoModelForQuestionAnswering,\n"
         "    AutoTokenizer,\n"
         ")\n"
-        "from transformers.utils import logging as hf_logging\n\n"
-        "hf_logging.set_verbosity_error()\n\n"
+        "from transformers.utils import logging as hf_logging\n"
+        "try:\n"
+        "    from huggingface_hub.utils import logging as hf_hub_logging\n"
+        "except ImportError:\n"
+        "    hf_hub_logging = None\n\n"
+        "hf_logging.set_verbosity_error()\n"
+        "if hf_hub_logging is not None:\n"
+        "    hf_hub_logging.set_verbosity_error()\n\n"
         "SEED = 42\n"
         "random.seed(SEED)\n"
         "np.random.seed(SEED)\n"
@@ -544,7 +550,11 @@ def build() -> None:
         )
     )
     cells.append(md_from_handoff(md["s5_sub_out"]))
-    cells.append(md_from_handoff(md["s6_intro"]))
+    s6_intro = md["s6_intro"]["source"].replace(
+        "## §6–8. Сравнение поиска абзацев и получения ответа",
+        "## §6. Подбор поиска, числа абзацев и запроса",
+    )
+    cells.append(md_cell(s6_intro))
 
     run_one = (
         "dev_df = splits['dev']\n"
@@ -643,7 +653,7 @@ def build() -> None:
         code_cell(
             "§6.3: промпты LLM на выбранном top-k",
             "# Бюджет сессии Kaggle T4: оба промпта LLM при top-k,\n"
-            "# выбранном по экстрактивной модели на dev (техдизайн §4.7, шаг 5).\n"
+            "# выбранном по экстрактивной модели на dev.\n"
             "# Полная сетка top-k×промпт для LLM не запускается из-за времени.\n"
             "llm_rows = []\n"
             "if torch.cuda.is_available():\n"

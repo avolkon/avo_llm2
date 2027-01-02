@@ -22,18 +22,12 @@ class RAGPipeline:
         schema: dict[str, str],
         cfg: PipelineConfig,
         llm_example: tuple[str, str, str] | None = None,
-        skip_e5: bool = False,
-        skip_llm: bool = False,
-        skip_extractive: bool = False,
     ) -> None:
         """Создаёт конвейер RAG с заданной конфигурацией."""
         self.passages = passages
         self.schema = schema
         self.cfg = cfg
         self.llm_example = llm_example
-        self.skip_e5 = skip_e5
-        self.skip_llm = skip_llm
-        self.skip_extractive = skip_extractive
 
         self.passage_lookup = {
             str(row[schema["passage_id"]]): str(row[schema["passage_text"]])
@@ -52,8 +46,6 @@ class RAGPipeline:
     def fit(self) -> None:
         """Построение индекса поиска."""
         name = self.cfg.retriever
-        if self.skip_e5 and name in ("e5", "hybrid", "r3", "r4"):
-            name = "bm25"
         self._retriever = build_retriever(name, bm25_k1=self.cfg.bm25_k1)
         id_col = "chunk_id" if self.cfg.use_chunks else "passage_id"
         self._retriever.fit(self._corpus, text_col="text", id_col=id_col)
@@ -109,16 +101,12 @@ class RAGPipeline:
         if extractor in ("baseline", "e0"):
             return baseline_extract(questions, hits_batch)
         if extractor in ("extractive", "e1"):
-            if self.skip_extractive:
-                return baseline_extract(questions, hits_batch)
             return self._extractive.extract_from_hits(
                 questions,
                 hits_batch,
                 top_k=self.cfg.top_k,
             )
         if extractor in ("llm", "e2"):
-            if self.skip_llm:
-                return baseline_extract(questions, hits_batch)
             return self._llm.generate_from_hits(
                 questions,
                 hits_batch,

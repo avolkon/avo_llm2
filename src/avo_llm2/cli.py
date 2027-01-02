@@ -120,9 +120,6 @@ def _pipeline_factory(
             schema=schema,
             cfg=cfg,
             llm_example=example,
-            skip_e5=run.skip_e5,
-            skip_llm=run.skip_llm,
-            skip_extractive=run.skip_extractive,
         )
 
     return factory

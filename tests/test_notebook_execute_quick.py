@@ -15,9 +15,6 @@ def _run_dev_cfg(bundle, schema, dev_df, cfg, llm_example=None):
         schema,
         cfg,
         llm_example=llm_example,
-        skip_e5=True,
-        skip_llm=True,
-        skip_extractive=True,
     )
     pipe.fit()
     return evaluate_pipeline(pipe, dev_df, schema)

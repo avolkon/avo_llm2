@@ -24,7 +24,7 @@ def test_baseline_pipeline(kaggle_data_bundle):
     set_seed(42)
     data = kaggle_data_bundle
     cfg = PipelineConfig(retriever="tfidf", extractor="baseline", top_k=1)
-    pipe = RAGPipeline(data["passages"], data["schema"], cfg, skip_e5=True)
+    pipe = RAGPipeline(data["passages"], data["schema"], cfg)
     pipe.fit()
     dev = make_splits(data["train"], data["schema"]["gold_passage"])["dev"]
     metrics = evaluate_pipeline(pipe, dev, data["schema"])
