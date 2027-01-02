@@ -13,12 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "avo_llm2"
 OUT = ROOT / "notebooks" / "avo_llm2.ipynb"
 HANDOFF_NOTEBOOK = [
+    Path("/cursor/stores/bot/handoff/avo-llm2_v10_final.ipynb"),
     Path("/cursor/stores/bot/handoff/avo-llm2_v9_final.ipynb"),
-    Path(
-        "/cursor/stores/store-31d09400-fe3e-4758-b573-7357d1fcae1e"
-        "/handoff/avo-llm2_v9_final.ipynb"
-    ),
-    Path("/cursor/stores/bot/handoff/avo-llm2_v8_final.ipynb"),
 ]
 
 MODULES_IN_ORDER = [
@@ -42,7 +38,7 @@ LIBRARY_INTROS = {
     ),
     "data.py": (
         "### Загрузка CSV\n\n"
-        "Поиск данных в Kaggle input, запасная загрузка и проверка файлов."
+        "Поиск данных в Kaggle input и проверка файлов."
     ),
     "chunking.py": (
         "### Разбиение абзацев\n\n"
@@ -105,6 +101,7 @@ def _is_module_docstring(node: ast.stmt) -> bool:
 _NOTEBOOK_DROP_FUNCS = frozenset({
     "save_json",
     "copy_metric_for_tests",
+    "load_data_from_path",
     "set_seed",
     "subsample_df",
     "run_experiment_grid",
@@ -221,16 +218,17 @@ def apply_config_names(library_code: str, config_source: str) -> str:
 ATTACHMENT_LINK = re.compile(r"attachment:([^\s\)\]]+)")
 
 
-def load_v8_markdown() -> dict[str, dict]:
-    """Текст и вложения markdown-ячеек из эталона v9."""
+def load_handoff_markdown() -> dict[str, dict]:
+    """Текст и вложения markdown-ячеек из эталона v10."""
     path = next((p for p in HANDOFF_NOTEBOOK if p.is_file()), None)
     if path is None:
         raise FileNotFoundError(
-            "Не найден эталон avo-llm2_v9_final.ipynb в store"
+            "Не найден эталон avo-llm2_v10_final.ipynb в store"
         )
     nb = json.loads(path.read_text(encoding="utf-8"))
     keys = [
         "title",
+        "pip_note",
         "s2_intro",
         "s2_out",
         "s3_out",
@@ -241,11 +239,11 @@ def load_v8_markdown() -> dict[str, dict]:
         "s6_out",
         "s9_out",
         "s10_out",
+        "s12_out",
         "s11_intro",
         "s11_shot",
-        "s12_out",
     ]
-    indices = [0, 27, 29, 31, 33, 35, 37, 38, 40, 42, 44, 45, 46, 47]
+    indices = [0, 2, 26, 28, 30, 32, 34, 36, 37, 39, 41, 43, 46, 44, 45]
     out: dict[str, dict] = {}
     for key, idx in zip(keys, indices):
         ref = nb["cells"][idx]
@@ -296,6 +294,14 @@ def md_cell(text: str, attachments: dict | None = None) -> dict:
 def md_from_handoff(entry: dict) -> dict:
     """Markdown-ячейка из эталона (текст и вложения)."""
     return md_cell(entry["source"], entry.get("attachments") or None)
+
+
+def md_after_run(hint: str, draft: str = "") -> dict:
+    """Markdown-заглушка; draft — черновик заметки до сверки с выводом."""
+    text = f"ПЕРЕПИСАТЬ ПОСЛЕ ПРОГОНА: {hint}\n"
+    if draft.strip():
+        text += "\n" + draft.strip() + "\n"
+    return md_cell(text)
 
 
 def imports_cell_source() -> str:
@@ -401,7 +407,7 @@ def build_library_cells() -> list[dict]:
 
 
 def build() -> None:
-    md = load_v8_markdown()
+    md = load_handoff_markdown()
     cells: list[dict] = []
 
     cells.append(md_from_handoff(md["title"]))
@@ -412,12 +418,7 @@ def build() -> None:
             "transformers accelerate sentence-transformers sentencepiece\n",
         )
     )
-    cells.append(
-        md_cell(
-            "Установка зависимостей для Kaggle. "
-            "Сообщение о перезапуске ядра после pip — ожидаемое."
-        )
-    )
+    cells.append(md_from_handoff(md["pip_note"]))
     cells.append(code_cell("§1.1: импорты, seed и тихие логи", imports_cell_source()))
     cells.extend(build_library_cells())
 
@@ -545,99 +546,184 @@ def build() -> None:
     cells.append(md_from_handoff(md["s5_sub_out"]))
     cells.append(md_from_handoff(md["s6_intro"]))
 
+    run_one = (
+        "dev_df = splits['dev']\n"
+        "fit_row = splits['fit'].iloc[0]\n"
+        "llm_example = (\n"
+        "    str(fit_row[schema['question']]),\n"
+        "    str(\n"
+        "        bundle['passages']\n"
+        "        .set_index(schema['passage_id'])\n"
+        "        .loc[fit_row[schema['gold_passage']], schema['passage_text']]\n"
+        "    ),\n"
+        "    str(fit_row[schema['answer']]).split('|')[0],\n"
+        ")\n"
+        "\n"
+        "\n"
+        "def _run_on_dev(cfg: PipelineConfig) -> dict:\n"
+        '    """Один прогон варианта на dev: F1 и время."""\n'
+        "    t0 = time.perf_counter()\n"
+        "    pipe = RAGPipeline(\n"
+        "        bundle['passages'],\n"
+        "        schema,\n"
+        "        cfg,\n"
+        "        llm_example=llm_example,\n"
+        "    )\n"
+        "    pipe.fit()\n"
+        "    m = evaluate_pipeline(pipe, dev_df, schema)\n"
+        "    return {\n"
+        "        'config': cfg.label(),\n"
+        "        'token_f1': m['token_f1'],\n"
+        "        'seconds': time.perf_counter() - t0,\n"
+        "        'pipeline_config': asdict(cfg),\n"
+        "    }\n"
+        "\n"
+        "\n"
+    )
+
     cells.append(
         code_cell(
-            "§6.1: сетка экспериментов на dev",
-            "RUN_QUICK = os.environ.get('AVO_NOTEBOOK_QUICK', '0') == '1'\n"
-            "skip_llm = RUN_QUICK or not torch.cuda.is_available()\n"
-            "skip_e5 = RUN_QUICK\n"
-            "skip_ext = RUN_QUICK\n"
-            "configs = [\n"
-            "    PipelineConfig(\n"
-            "        retriever='tfidf',\n"
+            "§6.1: сравнение способов поиска на dev",
+            run_one
+            + "retriever_rows = []\n"
+            "for retr in ('tfidf', 'bm25', 'e5', 'hybrid'):\n"
+            "    cfg = PipelineConfig(\n"
+            "        retriever=retr,\n"
             "        extractor='baseline',\n"
-            "        name='tfidf_full_k3_baseline',\n"
-            "    ),\n"
-            "]\n"
-            "if not skip_e5:\n"
-            "    configs += [\n"
-            "        PipelineConfig(\n"
-            "            retriever='bm25',\n"
-            "            extractor='baseline',\n"
-            "            name='bm25_full_k3_baseline',\n"
-            "        ),\n"
-            "        PipelineConfig(\n"
-            "            retriever='e5',\n"
-            "            extractor='baseline',\n"
-            "            name='e5_full_k3_baseline',\n"
-            "        ),\n"
-            "        PipelineConfig(\n"
-            "            retriever='hybrid',\n"
-            "            extractor='baseline',\n"
-            "            name='hybrid_full_k3_baseline',\n"
-            "        ),\n"
-            "        PipelineConfig(\n"
-            "            retriever='bm25',\n"
-            "            extractor='extractive',\n"
-            "            top_k=3,\n"
-            "            name='bm25_full_k3_extractive',\n"
-            "        ),\n"
-            "    ]\n"
-            "if not skip_llm:\n"
-            "    configs.append(\n"
-            "        PipelineConfig(\n"
-            "            retriever='hybrid',\n"
-            "            extractor='llm',\n"
-            "            top_k=3,\n"
-            "            llm_prompt_id='short_ru',\n"
-            "            name='hybrid_full_k3_llm_short_ru',\n"
-            "        )\n"
+            "        top_k=3,\n"
+            "        name=f'{retr}_k3_baseline',\n"
             "    )\n"
-            "fit_row = splits['fit'].iloc[0]\n"
-            "ex = (\n"
-            "    str(fit_row[schema['question']]),\n"
-            "    str(\n"
-            "        bundle['passages']\n"
-            "        .set_index(schema['passage_id'])\n"
-            "        .loc[fit_row[schema['gold_passage']], schema['passage_text']]\n"
-            "    ),\n"
-            "    str(fit_row[schema['answer']]).split('|')[0],\n"
-            ")\n"
-            "rows = []\n"
-            "for cfg in configs:\n"
-            "    t0 = time.perf_counter()\n"
-            "    pipe = RAGPipeline(\n"
-            "        bundle['passages'],\n"
-            "        schema,\n"
-            "        cfg,\n"
-            "        llm_example=ex,\n"
-            "        skip_e5=skip_e5,\n"
-            "        skip_llm=skip_llm,\n"
-            "        skip_extractive=skip_ext,\n"
-            "    )\n"
-            "    pipe.fit()\n"
-            "    m = evaluate_pipeline(pipe, dev_df, schema)\n"
-            "    rows.append(\n"
-            "        {\n"
-            "            'config': cfg.label(),\n"
-            "            'token_f1': m['token_f1'],\n"
-            "            'seconds': time.perf_counter() - t0,\n"
-            "            'pipeline_config': asdict(cfg),\n"
-            "        }\n"
-            "    )\n"
-            "exp_table = pd.DataFrame(rows).sort_values('token_f1', ascending=False)\n"
-            "display(exp_table)\n"
-            "best = pick_best_config(rows)\n"
-            "best_cfg = PipelineConfig(**best['pipeline_config'])\n"
+            "    retriever_rows.append(_run_on_dev(cfg))\n"
+            "best_retriever = pick_best_config(retriever_rows)\n"
+            "best_ret = best_retriever['pipeline_config']['retriever']\n"
             "print(\n"
-            "    'Выбран вариант:',\n"
-            "    best_cfg.label(),\n"
-            "    'dev F1=',\n"
-            "    round(best['token_f1'], 4),\n"
+            "    'Лучший поиск на dev:',\n"
+            "    best_ret,\n"
+            "    'F1=',\n"
+            "    round(best_retriever['token_f1'], 4),\n"
             ")\n",
         )
     )
-    cells.append(md_from_handoff(md["s6_out"]))
+    cells.append(
+        md_after_run(
+            "сравнение четырёх способов поиска при baseline-извлечении "
+            "(таблица F1 и времени)."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§6.2: подбор top-k для экстрактивной модели",
+            "extractive_rows = []\n"
+            "for k in (1, 3, 5):\n"
+            "    cfg = PipelineConfig(\n"
+            "        retriever=best_ret,\n"
+            "        extractor='extractive',\n"
+            "        top_k=k,\n"
+            "        name=f'{best_ret}_k{k}_extractive',\n"
+            "    )\n"
+            "    extractive_rows.append(_run_on_dev(cfg))\n"
+            "best_extractive = pick_best_config(extractive_rows)\n"
+            "best_ext_k = best_extractive['pipeline_config']['top_k']\n"
+            "print(\n"
+            "    'Лучший top-k для E1:',\n"
+            "    best_ext_k,\n"
+            "    'F1=',\n"
+            "    round(best_extractive['token_f1'], 4),\n"
+            ")\n",
+        )
+    )
+    cells.append(
+        md_after_run(
+            "подбор top-k ∈ {1, 3, 5} для экстрактивной модели на лучшем поиске."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§6.3: промпты LLM на выбранном top-k",
+            "# Бюджет сессии Kaggle T4: оба промпта LLM при top-k,\n"
+            "# выбранном по экстрактивной модели на dev (техдизайн §4.7, шаг 5).\n"
+            "# Полная сетка top-k×промпт для LLM не запускается из-за времени.\n"
+            "llm_rows = []\n"
+            "if torch.cuda.is_available():\n"
+            "    for prompt_id in ('short_ru', 'one_shot_ru'):\n"
+            "        cfg = PipelineConfig(\n"
+            "            retriever=best_ret,\n"
+            "            extractor='llm',\n"
+            "            top_k=best_ext_k,\n"
+            "            llm_prompt_id=prompt_id,\n"
+            "            name=f'{best_ret}_k{best_ext_k}_llm_{prompt_id}',\n"
+            "        )\n"
+            "        llm_rows.append(_run_on_dev(cfg))\n"
+            "else:\n"
+            "    print('CUDA недоступна; LLM не запускаем.')\n",
+        )
+    )
+    cells.append(
+        md_after_run(
+            "сравнение двух промптов LLM при фиксированном top-k."
+        )
+    )
+
+    cells.append(
+        code_cell(
+            "§6.4: сводная таблица, график и выбор варианта",
+            "tuning_rows = retriever_rows + extractive_rows + llm_rows\n"
+            "exp_table = pd.DataFrame(tuning_rows).sort_values(\n"
+            "    'token_f1', ascending=False\n"
+            ")\n"
+            "display(\n"
+            "    exp_table[['config', 'token_f1', 'seconds']].rename(\n"
+            "        columns={\n"
+            "            'config': 'Вариант',\n"
+            "            'token_f1': 'F1 по словам',\n"
+            "            'seconds': 'Время, с',\n"
+            "        }\n"
+            "    )\n"
+            ")\n"
+            "plot_df = pd.DataFrame(\n"
+            "    [\n"
+            "        {\n"
+            "            'top_k': r['pipeline_config']['top_k'],\n"
+            "            'F1 по словам': r['token_f1'],\n"
+            "        }\n"
+            "        for r in extractive_rows\n"
+            "    ]\n"
+            ").sort_values('top_k')\n"
+            "plt.figure(figsize=(5, 3))\n"
+            "plt.plot(\n"
+            "    plot_df['top_k'],\n"
+            "    plot_df['F1 по словам'],\n"
+            "    marker='o',\n"
+            ")\n"
+            "plt.xlabel('top-k')\n"
+            "plt.ylabel('F1 по словам (E1, dev)')\n"
+            "plt.title('Подбор top-k: экстрактивная модель')\n"
+            "plt.xticks([1, 3, 5])\n"
+            "plt.grid(True, alpha=0.3)\n"
+            "plt.tight_layout()\n"
+            "plt.show()\n"
+            "best = pick_best_config(tuning_rows)\n"
+            "best_cfg = PipelineConfig(**best['pipeline_config'])\n"
+            "print(\n"
+            "    'Итоговый вариант (только dev):',\n"
+            "    best_cfg.label(),\n"
+            "    'F1=',\n"
+            "    round(best['token_f1'], 4),\n"
+            "    'время=',\n"
+            "    round(best['seconds'], 1),\n"
+            "    'с',\n"
+            ")\n",
+        )
+    )
+    cells.append(
+        md_after_run(
+            "сверить формулировки и числа с выводами §6.1–§6.4 "
+            "(таблица, график, выбор варианта).",
+            md["s6_out"]["source"],
+        )
+    )
 
     cells.append(
         code_cell(
@@ -646,10 +732,7 @@ def build() -> None:
             "    bundle['passages'],\n"
             "    schema,\n"
             "    best_cfg,\n"
-            "    llm_example=ex,\n"
-            "    skip_e5=skip_e5,\n"
-            "    skip_llm=skip_llm,\n"
-            "    skip_extractive=skip_ext,\n"
+            "    llm_example=llm_example,\n"
             ")\n"
             "best_pipe.fit()\n"
             "hold = evaluate_pipeline(best_pipe, splits['holdout'], schema)\n"
@@ -664,7 +747,12 @@ def build() -> None:
             "print(json.dumps(err['counts'], ensure_ascii=False, indent=2))\n",
         )
     )
-    cells.append(md_from_handoff(md["s9_out"]))
+    cells.append(
+        md_after_run(
+            "сверить holdout и разбор ошибок с выводом §9.1.",
+            md["s9_out"]["source"],
+        )
+    )
 
     cells.append(
         code_cell(
@@ -684,10 +772,20 @@ def build() -> None:
             "print('Итоговый файл:', WORK_DIR / 'submission.csv')\n",
         )
     )
-    cells.append(md_from_handoff(md["s10_out"]))
+    cells.append(
+        md_after_run(
+            "сверить описание submission.csv с выводом §10.1.",
+            md["s10_out"]["source"],
+        )
+    )
     cells.append(md_from_handoff(md["s11_intro"]))
     cells.append(md_from_handoff(md["s11_shot"]))
-    cells.append(md_from_handoff(md["s12_out"]))
+    cells.append(
+        md_after_run(
+            "сверить итоговые выводы и ответ на исследовательский вопрос.",
+            md["s12_out"]["source"],
+        )
+    )
 
     nb = {
         "cells": cells,

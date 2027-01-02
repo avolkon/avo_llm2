@@ -154,30 +154,44 @@ def _find_kaggle_data_dir(root: Path = config.KAGGLE_INPUT_DIR) -> Path | None:
     return None
 
 
-def resolve_data_dir(
-    local_dir: Path | None = None,
-) -> tuple[Path, str]:
-    """Выбор каталога данных: Kaggle input или явный локальный путь (тесты)."""
+def resolve_data_dir() -> tuple[Path, str]:
+    """Каталог данных в подключённом датасете Kaggle."""
     kaggle_dir = _find_kaggle_data_dir()
     if kaggle_dir is not None:
         return kaggle_dir, "kaggle_input"
-    if local_dir is not None:
-        local_dir = Path(local_dir)
-        if not _path_is_readable_dir(local_dir):
-            pass
-        elif _dir_has_required_csv(local_dir):
-            return local_dir, "local"
     missing = list(REQUIRED_FILES)
-    if local_dir is not None and _path_is_readable_dir(local_dir):
-        missing = [
-            f for f in REQUIRED_FILES if not (local_dir / f).is_file()
-        ]
     msg = (
         "Не найдены данные соревнования в /kaggle/input. "
         f"Подключите датасет {config.KAGGLE_COMPETITION}. "
         "Отсутствуют файлы: " + ", ".join(missing)
     )
     raise FileNotFoundError(msg)
+
+
+def _load_tables(
+    resolved: Path,
+    source: str,
+    sha256_required: bool,
+) -> dict[str, Any]:
+    """Читает CSV и собирает словарь с таблицами и схемой."""
+    hashes = verify_sha256(resolved, required=sha256_required)
+    passages = _read_csv(resolved / "passages.csv")
+    train = _read_csv(resolved / "train.csv")
+    test = _read_csv(resolved / "test.csv")
+    sample = _read_csv(resolved / "sample_submission.csv")
+    schema = detect_schema(passages, train, test)
+    metric_path = resolved / "kaggle_metric.py"
+    return {
+        "data_dir": resolved,
+        "source": source,
+        "sha256": hashes,
+        "schema": schema,
+        "passages": passages,
+        "train": train,
+        "test": test,
+        "sample_submission": sample,
+        "kaggle_metric_path": metric_path if metric_path.is_file() else None,
+    }
 
 
 def verify_sha256(data_dir: Path, required: bool = False) -> dict[str, str]:
@@ -202,35 +216,27 @@ def verify_sha256(data_dir: Path, required: bool = False) -> dict[str, str]:
     return actual
 
 
-def load_data(
-    data_dir: Path | str | None = None,
+def load_data(sha256_required: bool = False) -> dict[str, Any]:
+    """Загрузка таблиц из Kaggle input."""
+    resolved, source = resolve_data_dir()
+    print(f"Каталог данных Kaggle: {resolved}")
+    return _load_tables(resolved, source, sha256_required)
+
+
+def load_data_from_path(
+    data_dir: Path | str,
     sha256_required: bool = False,
 ) -> dict[str, Any]:
-    """Загрузка таблиц и метаданных."""
-    local = Path(data_dir) if data_dir is not None else None
-    resolved, source = resolve_data_dir(local)
-    if source == "kaggle_input":
-        print(f"Каталог данных Kaggle: {resolved}")
-    hashes = verify_sha256(resolved, required=sha256_required)
-
-    passages = _read_csv(resolved / "passages.csv")
-    train = _read_csv(resolved / "train.csv")
-    test = _read_csv(resolved / "test.csv")
-    sample = _read_csv(resolved / "sample_submission.csv")
-
-    schema = detect_schema(passages, train, test)
-    metric_path = resolved / "kaggle_metric.py"
-    return {
-        "data_dir": resolved,
-        "source": source,
-        "sha256": hashes,
-        "schema": schema,
-        "passages": passages,
-        "train": train,
-        "test": test,
-        "sample_submission": sample,
-        "kaggle_metric_path": metric_path if metric_path.is_file() else None,
-    }
+    """Загрузка таблиц из указанного каталога (CLI и тесты)."""
+    data_dir = Path(data_dir)
+    if not _path_is_readable_dir(data_dir) or not _dir_has_required_csv(data_dir):
+        missing = [
+            f for f in REQUIRED_FILES if not (data_dir / f).is_file()
+        ]
+        raise FileNotFoundError(
+            "В каталоге нет обязательных CSV: " + ", ".join(missing)
+        )
+    return _load_tables(data_dir, "local", sha256_required)
 
 
 def copy_metric_for_tests(source: Path, dst: Path) -> None:

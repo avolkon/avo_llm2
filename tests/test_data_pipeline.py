@@ -1,29 +1,28 @@
 """Тесты загрузки, поиска и сабмита."""
 
 from avo_llm2.config import PipelineConfig
-from avo_llm2.data import load_data
 from avo_llm2.evaluation import evaluate_pipeline, make_splits, set_seed
 from avo_llm2.pipeline import RAGPipeline
 from avo_llm2.submission import validate_submission, write_submission
 
 
-def test_load_synthetic(synthetic_dir):
-    bundle = load_data(synthetic_dir)
+def test_load_synthetic(kaggle_data_bundle):
+    bundle = kaggle_data_bundle
     assert len(bundle["passages"]) == 6
     assert bundle["schema"]["passage_id"] == "passage_id"
 
 
-def test_splits_no_overlap(synthetic_dir):
-    data = load_data(synthetic_dir)
+def test_splits_no_overlap(kaggle_data_bundle):
+    data = kaggle_data_bundle
     splits = make_splits(data["train"], data["schema"]["gold_passage"])
     fit_p = set(splits["fit_passage_ids"])
     dev_p = set(splits["dev_passage_ids"])
     assert fit_p.isdisjoint(dev_p)
 
 
-def test_baseline_pipeline(synthetic_dir):
+def test_baseline_pipeline(kaggle_data_bundle):
     set_seed(42)
-    data = load_data(synthetic_dir)
+    data = kaggle_data_bundle
     cfg = PipelineConfig(retriever="tfidf", extractor="baseline", top_k=1)
     pipe = RAGPipeline(data["passages"], data["schema"], cfg, skip_e5=True)
     pipe.fit()
@@ -33,8 +32,8 @@ def test_baseline_pipeline(synthetic_dir):
     assert metrics["retrieval"]["recall@1"] >= 0.0
 
 
-def test_submission_format(synthetic_dir, tmp_path):
-    data = load_data(synthetic_dir)
+def test_submission_format(kaggle_data_bundle, tmp_path):
+    data = kaggle_data_bundle
     path = tmp_path / "submission.csv"
     write_submission(
         path,

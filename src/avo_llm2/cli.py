@@ -13,7 +13,7 @@ from avo_llm2 import config
 from avo_llm2.config import PipelineConfig, RunConfig
 
 DEV_SUBSAMPLE_N = 100
-from avo_llm2.data import load_data
+from avo_llm2.data import load_data_from_path
 from avo_llm2.eda import analyze_data
 from avo_llm2.evaluation import (
     error_analysis,
@@ -132,7 +132,7 @@ def run_full(run: RunConfig) -> dict:
     """Полный прогон разработки."""
     set_seed(config.SEED)
     t0 = time.perf_counter()
-    data = load_data(
+    data = load_data_from_path(
         run.data_dir,
         sha256_required=run.sha256_required,
     )

@@ -80,6 +80,19 @@ def _train_rows() -> list[dict]:
 
 
 @pytest.fixture()
+def kaggle_data_bundle(monkeypatch, synthetic_dir):
+    """Синтетические CSV, как будто они в /kaggle/input."""
+    import avo_llm2.data as data_mod
+    from avo_llm2.data import load_data
+
+    def _mock_kaggle(_root=None):
+        return synthetic_dir
+
+    monkeypatch.setattr(data_mod, "_find_kaggle_data_dir", _mock_kaggle)
+    return load_data()
+
+
+@pytest.fixture()
 def synthetic_dir(tmp_path: Path) -> Path:
     """Каталог с CSV в форме соревнования."""
     d = tmp_path / "data"
